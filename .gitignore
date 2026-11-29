@@ -1,0 +1,34 @@
+# Local configuration and workspace credentials
+.env
+.env.*
+!.env.example
+.local/
+.aws/
+.kube/
+.docker/
+kubeconfig
+kubeconfig.*
+*.pem
+*.key
+*.p12
+*.jks
+
+# Terraform runtime data, private inputs and saved plans
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfbackend
+tfplan
+*.tfplan
+crash.log
+crash.*.log
+
+# DynamoDB Local data and local application output
+dynamodb-data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
