@@ -1,0 +1,2 @@
+# 문서용 예시. kubectl을 실행할 네트워크의 공인 IPv4 주소로 바꾼다.
+public_access_cidrs = ["203.0.113.7/32"]

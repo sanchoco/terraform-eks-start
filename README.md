@@ -6,24 +6,48 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-11-29** — 댓글 API와 모노레포 구조를 정하고, 로컬은 Docker의 DynamoDB Local, AWS는 Terraform으로 생성할 DynamoDB 테이블을 쓰기로 했다. 공개 저장소에 금지 파일과 시크릿을 검사하는 Git 훅을 구현하고, 임시 원격 저장소에서 실제 커밋·푸시 차단을 검증했다. [설계 결정과 작업 기록](histories/2026-11-29-project-scope.md)
+- **2026-11-30** — 두 가용 영역에 만든 서브넷 네 개의 라우팅을 검증하고 Terraform으로 EKS 컨트롤 플레인과 관리형 노드 그룹을 생성했다. `kubectl`로 워커 한 대가 `Ready`이고, 이전에 대기하던 CoreDNS Pod 두 개가 모두 `Running`인 것을 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md) · [EKS 검증 기록](histories/2026-11-30-eks.md)
+
+- **2026-11-29** — 공개 저장소의 Git 훅과 댓글 API 통합 테스트를 검증하고, 호스트 앱을 컨테이너로 교체한 뒤에도 기존 댓글이 조회되는 것을 확인했다. Terraform으로 서울 리전에 DynamoDB `comments` 테이블을 생성하고, 테이블 상태가 `ACTIVE`이며 후속 plan의 변경이 0건임을 확인했다. [Git 훅 기록](histories/2026-11-29-project-scope.md) · [앱 실행 기록](histories/2026-11-29-comments-api.md) · [Terraform 실습 기록](histories/2026-11-29-terraform-guide.md)
 
 ## 구현 단계
 
+Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
+
 | 단계 | 구현자 | 상태 | 완료를 확인할 결과 |
 | --- | --- | --- | --- |
-| 댓글 API와 컨테이너 | AI | 예정 | Docker의 DynamoDB Local을 사용하는 작성·조회 테스트가 통과하고, 앱을 컨테이너로 실행해도 같은 댓글을 읽는다. |
-| Terraform과 EKS | 본인 | 예정 | Terraform으로 AWS 댓글 테이블을 생성하고, ECR에 올린 앱 이미지가 EKS에서 실행된다. |
+| 댓글 API와 컨테이너 | AI | 로컬 검증 완료 | [통합 테스트](app/src/test/java/dev/eks/comments/CommentsApiTest.java)에서 작성·조회를 검증했다. 앱을 컨테이너로 교체한 뒤에도 같은 댓글을 읽었다. |
+| Terraform과 EKS | 본인 | DynamoDB 생성 · 워커 노드 Ready · CoreDNS 실행 확인 | Terraform으로 AWS 댓글 테이블을 생성하고, ECR에 올린 앱 이미지가 EKS에서 실행된다. |
 | DynamoDB와 외부 API | 본인 | 예정 | 앱 Pod가 IAM 역할로 댓글 테이블에 접근한다. 공개 주소에서 작성한 댓글이 Pod 교체 후에도 조회된다. |
 | Jenkins와 Argo CD | 본인 | 예정 | 테스트를 통과한 커밋의 이미지가 배포되고 실패한 커밋은 게시 단계에서 제외된다. |
 | Prometheus와 Grafana | 본인 | 후속 계획 | 테스트 호출로 늘어난 요청 수와 응답 시간을 대시보드에서 확인한다. |
 
 ## 댓글 API 설계
 
-| 요청 | 입력 | 예정된 응답 |
+| 요청 | 입력 | 응답 |
 | --- | --- | --- |
-| `POST /comments` | JSON 본문에 닉네임(`nickname`)과 내용(`content`) | 댓글 한 건을 저장하고 `201 Created` |
+| `POST /comments` | JSON 본문에 닉네임(`nickname`, 최대 80자)과 내용(`content`, 최대 2,000자) | `201 Created`와 생성한 댓글의 `id`, `nickname`, `content`. 누락 또는 공백 입력은 `400` |
 | `GET /comments` | 없음 | `200 OK`와 댓글 목록. 비어 있으면 `[]` |
+
+## 로컬에서 실행하기
+
+Docker Compose, JDK 21, Maven 3.9 환경에서 아래 명령을 실행한다. `mvn package`는 실행 중인 DynamoDB Local에 테스트 전용 테이블을 만들어 실제 HTTP 요청을 검증하고, 테스트를 통과한 JAR을 생성한다. Docker는 그 JAR을 이미지에 복사한다.
+
+```sh
+cd app
+docker compose up -d --wait dynamodb
+mvn package
+docker compose up -d --build api
+curl -i -H 'Content-Type: application/json' \
+  -d '{"nickname":"demo","content":"첫 댓글"}' http://127.0.0.1:8080/comments
+curl -sS http://127.0.0.1:8080/comments
+```
+
+호스트 앱에서 컨테이너로 교체하는 실습은 `mvn package` 직후 `java -jar target/comments.jar --spring.profiles.active=local --server.address=127.0.0.1`로 시작한다. 다른 터미널에서 댓글을 POST하고 응답의 `id`를 기록한다. 호스트 앱만 종료한 뒤 위의 `docker compose up -d --build api`와 GET을 실행해 같은 ID를 찾는다. API 컨테이너가 이미 실행 중이면 호스트 앱 실행 전에 `docker compose stop api`로 포트를 비운다.
+
+DB는 기본적으로 호스트의 `127.0.0.1:8000`, API 컨테이너에서는 `http://dynamodb:8000`으로 접근한다. 테이블 이름은 `COMMENTS_TABLE`(기본 `comments`), 로컬 엔드포인트는 `DYNAMODB_ENDPOINT`로 변경할 수 있다. 앱만 재시작하면 댓글이 유지된다. 이 실습에서는 DynamoDB Local을 메모리 모드로 실행하므로 DB 자체를 재시작하거나 `docker compose down`으로 종료하면 테스트 데이터가 사라진다.
+
+AWS 배포 시에는 `local` 프로필을 해제하고 리전과 테이블 이름을 전달한다. 앱은 SDK 기본 자격 증명 경로를 사용한다. Terraform이 준비할 테이블의 파티션 키는 문자열 `id`이며, 댓글 작성은 `PutItem`, 전체 목록 조회는 `Scan`을 사용한다.
 
 ## 목표 아키텍처
 
@@ -57,16 +81,83 @@ Terraform은 네트워크, EKS, ECR, DynamoDB와 IAM을 구성한다. 앱 전용
 
 | 경로 | 용도 |
 | --- | --- |
-| `app/` | Spring 소스, 자동 테스트, 이미지 빌드 파일을 둘 디렉터리 |
-| `infra/` | AWS 인프라를 정의할 Terraform 디렉터리 |
+| [app/](app/) | Spring 댓글 API, DynamoDB 통합 테스트, Dockerfile과 로컬 Compose 구성 |
+| [infra/cluster/](infra/cluster/) | EKS, 관리형 노드 그룹, 네트워크, IAM을 관리하는 Terraform 루트 |
+| [infra/data/](infra/data/) | 댓글용 DynamoDB 테이블을 별도 state로 관리하는 Terraform 루트 |
 | `deploy/` (예정) | Kubernetes 실습부터 추가할 앱 배포 설정. 이후 Argo CD가 이 경로를 추적한다. |
 | [histories/](histories/) | 학습자가 입력한 프롬프트, 설계 이유, 작업 과정과 확인 결과를 날짜순으로 기록 |
 
 ## 내 AWS 환경에서 재사용하기
 
-설계 목표는 각자가 자신의 계정에서 **소스 수정 없이 설정만으로** 같은 실습을 진행하는 것이다. 앱은 테이블 이름과 로컬 DynamoDB 주소를 실행 설정으로 받고, EKS에서는 Pod Identity로 인증한다. Terraform은 리전과 리소스 이름을 입력으로 받고, 직접 생성한 VPC·서브넷·IAM 역할의 ID와 ARN은 리소스 참조로 연결한다. Jenkins와 Argo CD에는 각자 사용하는 Git 저장소와 ECR 정보를 설정한다.
+설계 목표는 각자가 자신의 계정에서 **소스 수정 없이 설정만으로** 같은 실습을 진행하는 것이다. 앱은 테이블 이름과 로컬 DynamoDB 주소를 실행 설정으로 받고, EKS 배포 단계에서는 Pod Identity로 인증할 예정이다. Jenkins와 Argo CD에는 각자 사용하는 Git 저장소와 ECR 정보를 설정한다.
 
-로컬 설정은 `.env`, Terraform의 개인 입력은 `*.tfvars`, 임의 이름의 비공개 파일은 `.local/` 아래에 둔다. 공유용 설정 예시는 `.env.example`, `terraform.tfvars.example`처럼 구분하고 가상 값으로 작성한다. Terraform 상태·저장한 plan과 DynamoDB Local의 댓글 데이터도 Git 제외 대상이다. 공개할 문서·로그 발췌·스크린샷에는 테스트 데이터를 사용하고, 커밋 전에는 `git diff --cached`로 실제 공개될 변경을 확인한다. Git 제외 규칙은 이미 추적 중인 파일에도 들어갈 수 있는 민감한 값까지 검사해 주지는 않는다. [저장소 제외 규칙](.gitignore) · [Git 공식 문서](https://git-scm.com/docs/gitignore)
+현재 EKS 실습은 서울 리전(`ap-northeast-2`)의 기본 VPC와 연결된 인터넷 게이트웨이를 사용한다. 처음 구성할 때는 `subnets`에 지정한 네 개의 CIDR이 기본 VPC 범위 안에 있고 기존 서브넷과 겹치지 않는지 확인한다. 환경에 맞게 조정할 입력은 클러스터의 변수 파일에서 확인할 수 있다. [변수 정의](infra/cluster/variable.tf)
+
+로컬 설정은 `.env`, Terraform의 개인 입력은 `*.tfvars`, 임의 이름의 비공개 파일은 `.local/` 아래에 둔다. 공유용 설정 예시는 `.env.example`, `local.auto.tfvars.example`처럼 구분하고 가상 값으로 작성한다. Terraform 상태·저장한 plan과 DynamoDB Local의 댓글 데이터도 Git 제외 대상이다. 공개할 문서·로그 발췌·스크린샷에는 테스트 데이터를 사용하고, 커밋 전에는 `git diff --cached`로 실제 공개될 변경을 확인한다. Git 제외 규칙은 이미 추적 중인 파일에도 들어갈 수 있는 민감한 값까지 검사해 주지는 않는다. [저장소 제외 규칙](.gitignore) · [Git 공식 문서](https://git-scm.com/docs/gitignore)
+
+### 내 PC에서 EKS 관리 API에 접속하기
+
+외부 PC의 `kubectl`은 EKS 공개 엔드포인트에 접속한다. `public_access_cidrs`는 여기에 연결할 수 있는 출발지 IP 목록이다. 워커 노드는 같은 Kubernetes API에 사설 엔드포인트로 접속한다. 두 경로 모두 API 요청을 실행하려면 적절한 인증과 권한이 필요하다. [EKS 엔드포인트 접근 설정](https://docs.aws.amazon.com/eks/latest/userguide/config-cluster-endpoint.html)
+
+```mermaid
+flowchart LR
+    PC["내 PC의 kubectl"] -->|"허용한 공인 IPv4 /32 · HTTPS"| PUB["EKS 공개 엔드포인트"]
+    NODE["사설 서브넷의 워커"] -->|"VPC 내부"| PRIV["EKS 사설 엔드포인트"]
+    PUB --> API["Kubernetes API"]
+    PRIV --> API
+```
+
+| 파일 | 역할 |
+| --- | --- |
+| [infra/cluster/local.auto.tfvars.example](infra/cluster/local.auto.tfvars.example) | 저장소에 공유하는 문서용 IPv4 예시 |
+| `infra/cluster/local.auto.tfvars` | 각자의 실제 공인 IP를 입력하는 로컬 파일. Terraform이 자동으로 읽으며 Git에서 제외된다. |
+| [infra/cluster/variable.tf](infra/cluster/variable.tf) | `public_access_cidrs`를 문자열 목록으로 받고, 한 개 이상 입력했는지 검사한다. |
+| [infra/cluster/eks.tf](infra/cluster/eks.tf) | `vpc_config.public_access_cidrs`에 입력값을 연결하고 공개·사설 접속을 활성화한다. |
+
+**1. AWS 인증과 내 공인 IP 확인.** AWS CLI v2, Terraform, `kubectl`을 준비한다. 아래 명령은 모두 저장소 루트에서 실행한다. `AWS_PROFILE`은 실습 계정에 로그인한 CLI 프로필로 지정한다. 이미 만든 클러스터라면 해당 클러스터에 접근 권한이 있는 IAM 사용자 또는 역할을 사용한다.
+
+```sh
+export AWS_PROFILE=default  # 이름 있는 프로필을 쓰면 해당 이름으로 변경
+export AWS_REGION=ap-northeast-2
+aws sts get-caller-identity >/dev/null && echo "AWS 인증 성공"
+curl -4 -fsS https://checkip.amazonaws.com
+```
+
+이 실습에서는 AWS CLI의 `default` 콘솔 로그인 세션을 Terraform용 프로필에 전달했다. 같은 방식을 쓰려면 로컬 `~/.aws/config`에 아래 프로필을 추가하고, `aws login --profile default`로 로그인한 뒤 `export AWS_PROFILE=terraform-lab`을 설정한다. 세션 만료 시에도 로그인할 대상은 `default`다. [AWS CLI 콘솔 로그인](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) · [임시 자격 증명을 전달하는 credential_process](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
+
+```ini
+[profile terraform-lab]
+credential_process = aws configure export-credentials --profile default --format process
+```
+
+**2. 허용 목록 작성.** 처음 한 번 예시 파일을 복사한다. 로컬 파일이 이미 있으면 그 파일을 편집한다.
+
+```sh
+test -e infra/cluster/local.auto.tfvars || cp infra/cluster/local.auto.tfvars.example infra/cluster/local.auto.tfvars
+git check-ignore -v infra/cluster/local.auto.tfvars
+```
+
+로컬 파일의 `public_access_cidrs = ["203.0.113.7/32"]`에서 문서용 IP를 1단계 결과로 바꾼다. `/32`는 IPv4 주소 하나를 허용한다는 뜻이다. 집·회사·VPN을 오가며 출구 IP가 바뀌면 이 파일을 갱신하고 아래 plan과 apply를 반복한다. 실제 IP는 plan과 state에도 들어가므로 공개 기록에는 예시 값을 사용한다.
+
+**3. Terraform 설정 적용.** 처음 클론했으면 `init`으로 provider를 준비한다. 기존 클러스터의 IP만 변경할 때는 해당 클러스터를 관리하던 state로 실행하고, plan에서 `public_access_cidrs`의 변경 범위를 확인한다.
+
+```sh
+terraform -chdir=infra/cluster init
+terraform -chdir=infra/cluster validate
+terraform -chdir=infra/cluster plan -out=cluster.tfplan
+```
+
+예상한 변경을 확인한 뒤 `terraform -chdir=infra/cluster apply cluster.tfplan`으로 적용한다. 첫 생성 시 EKS, NAT 게이트웨이, 워커 EC2 등의 요금이 발생한다. [실습 비용과 중단 방법](histories/2026-11-30-eks.md)
+
+**4. kubeconfig 등록과 접속 확인.** `update-kubeconfig`는 로컬 kubeconfig에 API 주소와 인증 방법을 등록하고 현재 컨텍스트를 선택한다. 다음 두 조회는 `eks-lab-dev`를 명시해 실습 클러스터로 요청을 보낸다. [AWS의 kubectl 연결 안내](https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html)
+
+```sh
+aws eks update-kubeconfig --name eks-lab-dev --region "$AWS_REGION" --profile "$AWS_PROFILE" --alias eks-lab-dev
+kubectl --context eks-lab-dev get nodes
+kubectl --context eks-lab-dev get pods -n kube-system -l k8s-app=kube-dns
+```
+
+기본 구성의 완료 기준은 워커 한 대가 `Ready`이고 CoreDNS Pod 두 개가 각각 `1/1 Running`인 것이다. 접속이 타임아웃되면 현재 공인 IP와 적용된 허용 목록을 확인한다. `Unauthorized` 또는 `Forbidden`이면 선택한 AWS 프로필의 로그인 상태와 그 IAM 주체의 클러스터 접근 권한을 확인한다. [실제 검증 기록](histories/2026-11-30-eks.md)
 
 ### 커밋·푸시 전 검사
 

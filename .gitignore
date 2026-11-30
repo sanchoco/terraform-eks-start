@@ -32,3 +32,6 @@ dynamodb-data/
 *.db-wal
 *.db-shm
 *.log
+
+# Local Java build output
+/app/target/
