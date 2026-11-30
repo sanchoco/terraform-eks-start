@@ -27,3 +27,8 @@ variable "public_access_cidrs" {
     error_message = "EKS 공개 엔드포인트에 접근할 CIDR을 하나 이상 입력하세요."
   }
 }
+variable "comments_table_name" {
+  description = "댓글 앱이 읽고 쓸 DynamoDB 테이블 이름"
+  type        = string
+  default     = "comments"
+}

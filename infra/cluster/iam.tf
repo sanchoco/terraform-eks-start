@@ -46,3 +46,48 @@ resource "aws_iam_role_policy_attachment" "eks_node_role_policy_attachment" {
   role       = aws_iam_role.node_role.name
   policy_arn = "arn:aws:iam::aws:policy/${each.value}"
 }
+
+resource "aws_iam_role" "comments_app" {
+  name = "comments-api-dev"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = ["sts:AssumeRole", "sts:TagSession"]
+        Effect = "Allow"
+        Sid    = ""
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "comments_table_access" {
+  name = "comments-table-access"
+  role = aws_iam_role.comments_app.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:Scan"]
+        Resource = data.aws_dynamodb_table.comments.arn
+      }
+    ]
+  })
+}
+
+
+data "aws_dynamodb_table" "comments" {
+  name = var.comments_table_name
+}
+
+resource "aws_eks_pod_identity_association" "comments_app" {
+  cluster_name    = aws_eks_cluster.eks.name
+  namespace       = "comments"
+  service_account = "comments-api"
+  role_arn        = aws_iam_role.comments_app.arn
+}

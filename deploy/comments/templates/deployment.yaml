@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comments-api
+  labels:
+    app: comments-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: comments-api
+  template:
+    metadata:
+      labels:
+        app: comments-api
+    spec:
+      serviceAccountName: comments-api
+      containers:
+        - name: comments-api
+          image: '{{ required "image.repository is required" .Values.image.repository }}@{{ required "image.digest is required" .Values.image.digest }}'
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AWS_REGION
+              value: "ap-northeast-2"
+          readinessProbe:
+            tcpSocket:
+              port: 8080

@@ -6,7 +6,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-11-30** — 두 가용 영역에 만든 서브넷 네 개의 라우팅을 검증하고 Terraform으로 EKS 컨트롤 플레인과 관리형 노드 그룹을 생성했다. `kubectl`로 워커 한 대가 `Ready`이고, 이전에 대기하던 CoreDNS Pod 두 개가 모두 `Running`인 것을 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md) · [EKS 검증 기록](histories/2026-11-30-eks.md)
+- **2026-11-30** — 두 가용 영역의 서브넷 라우팅과 워커·CoreDNS 상태를 검증하고, 프라이빗 ECR의 이미지 digest로 댓글 API를 EKS에 배포했다. Pod Identity로 AWS DynamoDB에 댓글을 쓰고 읽었으며, 이후 클러스터 내부 Service에 준비된 댓글 Pod 한 개가 등록된 것을 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md) · [ECR 검증 기록](histories/2026-11-30-terraform-blocks.md#댓글-이미지-저장소-생성-확인) · [댓글 작성·조회 기록](histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Service 검증 기록](histories/2026-11-30-eks.md#댓글-service와-endpointslice-확인)
 
 - **2026-11-29** — 공개 저장소의 Git 훅과 댓글 API 통합 테스트를 검증하고, 호스트 앱을 컨테이너로 교체한 뒤에도 기존 댓글이 조회되는 것을 확인했다. Terraform으로 서울 리전에 DynamoDB `comments` 테이블을 생성하고, 테이블 상태가 `ACTIVE`이며 후속 plan의 변경이 0건임을 확인했다. [Git 훅 기록](histories/2026-11-29-project-scope.md) · [앱 실행 기록](histories/2026-11-29-comments-api.md) · [Terraform 실습 기록](histories/2026-11-29-terraform-guide.md)
 
@@ -14,11 +14,13 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
 
+구축 후에는 “워커가 0대여도 왜 `kubectl`은 응답할까?”부터 복습한다. 리소스 의존성, 요청 경로, IAM 역할을 그림으로 따라가고 운영 명령과 장애 사례로 확인할 수 있다. [EKS 복습 가이드북](docs/eks-guidebook.md)
+
 | 단계 | 구현자 | 상태 | 완료를 확인할 결과 |
 | --- | --- | --- | --- |
 | 댓글 API와 컨테이너 | AI | 로컬 검증 완료 | [통합 테스트](app/src/test/java/dev/eks/comments/CommentsApiTest.java)에서 작성·조회를 검증했다. 앱을 컨테이너로 교체한 뒤에도 같은 댓글을 읽었다. |
-| Terraform과 EKS | 본인 | DynamoDB 생성 · 워커 노드 Ready · CoreDNS 실행 확인 | Terraform으로 AWS 댓글 테이블을 생성하고, ECR에 올린 앱 이미지가 EKS에서 실행된다. |
-| DynamoDB와 외부 API | 본인 | 예정 | 앱 Pod가 IAM 역할로 댓글 테이블에 접근한다. 공개 주소에서 작성한 댓글이 Pod 교체 후에도 조회된다. |
+| Terraform과 EKS | 본인 | DynamoDB 생성 · EKS에서 ECR 이미지 실행 및 HTTP 응답 확인 | Terraform으로 AWS 댓글 테이블을 생성하고, ECR에 올린 앱 이미지가 EKS에서 실행된다. |
+| DynamoDB와 외부 API | 본인 | EKS에서 AWS 댓글 작성·조회 확인 · ClusterIP Service에 Pod 등록 확인 · 외부 공개 예정 | 앱 Pod가 IAM 역할로 댓글 테이블에 접근한다. 공개 주소에서 작성한 댓글이 Pod 교체 후에도 조회된다. |
 | Jenkins와 Argo CD | 본인 | 예정 | 테스트를 통과한 커밋의 이미지가 배포되고 실패한 커밋은 게시 단계에서 제외된다. |
 | Prometheus와 Grafana | 본인 | 후속 계획 | 테스트 호출로 늘어난 요청 수와 응답 시간을 대시보드에서 확인한다. |
 
@@ -84,12 +86,13 @@ Terraform은 네트워크, EKS, ECR, DynamoDB와 IAM을 구성한다. 앱 전용
 | [app/](app/) | Spring 댓글 API, DynamoDB 통합 테스트, Dockerfile과 로컬 Compose 구성 |
 | [infra/cluster/](infra/cluster/) | EKS, 관리형 노드 그룹, 네트워크, IAM을 관리하는 Terraform 루트 |
 | [infra/data/](infra/data/) | 댓글용 DynamoDB 테이블을 별도 state로 관리하는 Terraform 루트 |
-| `deploy/` (예정) | Kubernetes 실습부터 추가할 앱 배포 설정. 이후 Argo CD가 이 경로를 추적한다. |
+| [infra/registry/](infra/registry/) | 댓글 이미지를 게시할 프라이빗 ECR 저장소를 관리하는 Terraform 루트 |
+| [deploy/](deploy/) | 댓글 앱의 Helm 차트와 환경별 이미지 digest. 이후 Argo CD가 이 경로를 추적한다. |
 | [histories/](histories/) | 학습자가 입력한 프롬프트, 설계 이유, 작업 과정과 확인 결과를 날짜순으로 기록 |
 
 ## 내 AWS 환경에서 재사용하기
 
-설계 목표는 각자가 자신의 계정에서 **소스 수정 없이 설정만으로** 같은 실습을 진행하는 것이다. 앱은 테이블 이름과 로컬 DynamoDB 주소를 실행 설정으로 받고, EKS 배포 단계에서는 Pod Identity로 인증할 예정이다. Jenkins와 Argo CD에는 각자 사용하는 Git 저장소와 ECR 정보를 설정한다.
+설계 목표는 각자가 자신의 계정에서 **소스 수정 없이 설정만으로** 같은 실습을 진행하는 것이다. 앱은 테이블 이름과 로컬 DynamoDB 주소를 실행 설정으로 받고, EKS에서는 Pod Identity로 인증한다. Jenkins와 Argo CD에는 각자 사용하는 Git 저장소와 ECR 정보를 설정한다.
 
 현재 EKS 실습은 서울 리전(`ap-northeast-2`)의 기본 VPC와 연결된 인터넷 게이트웨이를 사용한다. 처음 구성할 때는 `subnets`에 지정한 네 개의 CIDR이 기본 VPC 범위 안에 있고 기존 서브넷과 겹치지 않는지 확인한다. 환경에 맞게 조정할 입력은 클러스터의 변수 파일에서 확인할 수 있다. [변수 정의](infra/cluster/variable.tf)
 
