@@ -3,6 +3,8 @@ apiVersion: v1
 kind: Pod
 spec:
   serviceAccountName: comments-ci
+  securityContext:
+    fsGroup: 1000
   containers:
     - name: maven
       image: maven:3.9.9-eclipse-temurin-21
@@ -24,14 +26,29 @@ spec:
       volumeMounts:
       - mountPath: /home/user/.local/share/buildkit
         name: buildkitd
+      - mountPath: /run/ecr-auth
+        name: ecr-auth
+        readOnly: true
+    - name: awscli
+      image: public.ecr.aws/aws-cli/aws-cli:2.42.5
+      command: ["sleep", "infinity"]
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      volumeMounts:
+      - name: ecr-auth
+        mountPath: /run/ecr-auth
   volumes:
     - name: buildkitd
       emptyDir: {}
+    - name: ecr-auth
+      emptyDir:
+        medium: Memory
 ''') {
     node(POD_LABEL) {
         stage('Checkout') {
             checkout scm
-            sh 'git rev-parse HEAD'
+            env.IMAGE_TAG = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
             sh 'test -f app/pom.xml'
         }
         stage('Test and package') {
@@ -41,19 +58,67 @@ spec:
                 sh 'test -s app/target/comments.jar'
             }
         }
+        stage('Verify AWS role') {
+            container('awscli') {
+                sh '''
+                    set -eu
+                    role_matches=$(aws sts get-caller-identity \
+                        --query "contains(Arn, ':assumed-role/comments-ci-ecr-push/')" \
+                        --output text)
+                    test "$role_matches" = "True"
+                    echo "Verified AWS role: comments-ci-ecr-push"
+                '''
+            }
+        }
+        stage('Prepare ECR auth') {
+            container('awscli') {
+                sh '''
+                    set +x
+                    set -eu
+                    umask 077
+
+                    registry=${ECR_REPOSITORY_URI%%/*}
+                    endpoint=$(aws ecr get-authorization-token \
+                        --query 'authorizationData[0].proxyEndpoint' --output text)
+                    test "$endpoint" = "https://$registry"
+
+                    token=$(aws ecr get-authorization-token \
+                        --query 'authorizationData[0].authorizationToken' --output text)
+                    printf '{"auths":{"%s":{"auth":"%s"}}}' "$registry" "$token" \
+                        > /run/ecr-auth/config.json
+                '''
+            }
+        }
         stage('Build image') {
             container('buildkit') {
-                sh 'buildctl debug workers'
+                sh '''
+                    set -eu
+                    export DOCKER_CONFIG=/run/ecr-auth
 
-                sh 'buildctl build \
-                --frontend dockerfile.v0 \
-                --local context=app \
-                --local dockerfile=app \
-                --opt platform=linux/amd64 \
-                --output type=oci,dest=comments-image.tar'
+                    buildctl build \
+                        --frontend dockerfile.v0 \
+                        --local context=app \
+                        --local dockerfile=app \
+                        --opt platform=linux/amd64 \
+                        --output "type=image,name=$ECR_REPOSITORY_URI:$IMAGE_TAG,push=true"
+                '''
+            }
+        }
+        stage('Verify ECR image') {
+            container('awscli') {
+                sh '''
+                    set -eu
+                    repository=${ECR_REPOSITORY_URI#*/}
+                    digest=$(aws ecr batch-get-image \
+                        --repository-name "$repository" \
+                        --image-ids "imageTag=$IMAGE_TAG" \
+                        --query 'images[0].imageId.imageDigest' \
+                        --output text)
 
-                sh 'test -s comments-image.tar'
-                sh 'tar -tf comments-image.tar | grep -Fx index.json'
+                    printf '%s\\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
+                    echo "Git commit: $IMAGE_TAG"
+                    echo "ECR digest: $digest"
+                '''
             }
         }
     }
