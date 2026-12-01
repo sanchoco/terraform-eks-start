@@ -6,7 +6,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-12-02** — EKS에서 Jenkins 댓글 CI 빌드 Pod가 전용 ServiceAccount인 `comments-ci`로 실행되는 것을 확인했다. [실행 확인 기록](histories/2026-12-02-jenkins.md)
+- **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount를 확인하고, 커밋 `2ad2fc1`로 게시된 ECR 이미지와 dev에 배포한 이미지의 digest가 일치함을 검증했다. Helm 리비전 6에서 댓글 Pod가 준비 상태가 된 뒤 공개 ALB의 `GET /comments`가 `200`을 반환했다. [Jenkins 및 dev 배포 검증 기록](histories/2026-12-02-jenkins.md)
 
 - **2026-12-01** — 공개 ALB와 Envoy Gateway에서 댓글을 작성하고 Pod 교체 후 같은 댓글을 조회했으며, WAF 허용(`200`)과 차단(`403`), AWS provider 전환 후 세 Terraform 루트의 변경 0건을 확인했다. EKS의 Jenkins에서 댓글 앱 JAR를 생성했고, 로컬 kind에서 통합 테스트 2개와 OCI 이미지 빌드에 성공했으며, EKS에서 댓글 빌드용 ServiceAccount와 IAM 역할 연결을 확인했다. [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) · [Jenkins 실행과 권한 설정](histories/2026-12-01-jenkins.md) · [인증 전환 검증](histories/2026-12-01-aws-login.md)
 
@@ -23,7 +23,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 | 1. 댓글 API와 컨테이너 | AI | **완료** | Spring 댓글 작성·조회 API를 구현하고 DynamoDB Local [통합 테스트 2개](app/src/test/java/dev/eks/comments/CommentsApiTest.java)를 작성했다. Docker 이미지와 Compose로 앱을 실행했다. | 테스트가 통과하고 호스트 앱을 컨테이너로 교체한 뒤에도 같은 댓글이 조회된다. [검증 기록](histories/2026-11-29-comments-api.md) |
 | 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
 | 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
-| 4. Jenkins와 Argo CD | 본인 | 진행 중 | EKS에서 EBS CSI와 Pod Identity를 구성해 Jenkins에 8Gi PVC를 연결하고 댓글 앱 JAR를 생성했다. 로컬 kind의 Jenkins에서도 [파이프라인](Jenkinsfile)을 실행해 테스트 2개와 BuildKit 이미지 생성을 확인했다. EKS에서 [빌드 Pod가 전용 ServiceAccount로 실행됨](histories/2026-12-02-jenkins.md)을 확인했다. | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
+| 4. Jenkins와 Argo CD | 본인 | 진행 중 | EKS에서 EBS CSI와 Pod Identity를 구성해 Jenkins에 8Gi PVC를 연결하고 댓글 앱 JAR를 생성했다. 로컬 kind의 Jenkins에서도 [파이프라인](Jenkinsfile)을 실행해 테스트 2개와 BuildKit 이미지 생성을 확인했다. EKS에서 [빌드 Pod가 전용 ServiceAccount로 실행됨](histories/2026-12-02-jenkins.md)을 확인했다. **ECR 게시·dev 수동 배포 확인 완료.** 게시된 digest로 실행 중인 Pod와 공개 댓글 조회를 검증했다. | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
 | 5. Prometheus와 Grafana | 본인 | 예정 | — | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
