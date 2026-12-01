@@ -38,3 +38,8 @@ variable "envoy_node_port" {
   type        = number
   default     = 30080
 }
+
+variable "comments_ecr_repository_name" {
+  type    = string
+  default = "comments-api"
+}

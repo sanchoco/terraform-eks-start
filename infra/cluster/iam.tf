@@ -122,5 +122,61 @@ resource "aws_eks_pod_identity_association" "jenkins" {
   namespace       = "kube-system"
   service_account = "ebs-csi-controller-sa"
   role_arn        = aws_iam_role.jenkins.arn
+}
 
+data "aws_ecr_repository" "comments" {
+  name = var.comments_ecr_repository_name
+}
+
+resource "aws_iam_role" "comments_ci" {
+  name = "comments-ci-ecr-push"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = ["sts:AssumeRole", "sts:TagSession"]
+        Effect = "Allow"
+        Sid    = ""
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "comments_ci_ecr_push" {
+  name = "comments-ci"
+  role = aws_iam_role.comments_ci.id
+  policy = jsonencode({
+    Version : "2012-10-17"
+    Statement = [
+      {
+        Action : ["ecr:GetAuthorizationToken"]
+        Effect   = "Allow"
+        Sid      = ""
+        Resource = "*"
+      },
+      {
+        Action : [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:InitiateLayerUpload",
+          "ecr:UploadLayerPart",
+          "ecr:CompleteLayerUpload",
+          "ecr:PutImage"
+        ]
+        Effect   = "Allow"
+        Sid      = ""
+        Resource = data.aws_ecr_repository.comments.arn
+      }
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "comments_ci" {
+  cluster_name    = aws_eks_cluster.eks.name
+  namespace       = "jenkins"
+  service_account = "comments-ci"
+  role_arn        = aws_iam_role.comments_ci.arn
 }
