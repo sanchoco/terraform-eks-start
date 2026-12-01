@@ -1,2 +1,9 @@
 image:
   digest: "sha256:282e9b54088e75c564ce3c62dde89a419edd9667ce7360cf74a68665f8ae3850"
+httpRoute:
+  enabled: true
+  hostname: api.example.test
+  parentRef:
+    name: edge
+    namespace: envoy-gateway-system
+    sectionName: http

@@ -38,9 +38,13 @@
 
 ```mermaid
 flowchart LR
-    C["내 컴퓨터"] -->|공개 주소 호출| L["ALB"]
-    L -->|대상 상태 확인| P["Java Pod"]
+    C["내 컴퓨터"] -->|공개 주소 호출| L["공유 ALB · WAF"]
+    L -->|허용된 요청을 전달| N["사설 워커의 공통 NodePort"]
+    N -->|프록시 Service| T["Envoy 프록시 Pod"]
+    R["Gateway와 댓글 HTTPRoute"] -.->|규칙을 읽음| E["Envoy Gateway 컨트롤러"]
+    E -.->|설정 반영| T
+    T -->|"comments-api의 준비된 대상"| P["Java Pod"]
     P -->|앱 IAM 역할로 조회| D[("DynamoDB 댓글 테이블")]
 ```
 
-같은 조회가 포트 포워딩을 통해 성공했다면 Pod와 DB 사이에는 이미 성공한 증거가 있다. 다음 실습에서는 ALB 대상 상태를 확인하고, 그 결과로 조사 범위를 좁힌다.
+댓글 Service로 포트 포워딩했을 때 조회가 성공하면 앱과 DB의 연결을 확인한 것이다. 다음에는 Envoy 프록시 Service로 포트 포워딩해 같은 요청의 호스트와 경로가 댓글 HTTPRoute에 매칭되는지 확인한다. 두 호출이 모두 성공하고 공개 호출만 실패하면 Terraform이 연결한 워커 대상 그룹의 NodePort 상태 검사와 WAF의 요청 판정을 살핀다.

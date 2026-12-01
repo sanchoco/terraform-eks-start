@@ -52,7 +52,7 @@ flowchart LR
 
 - **PC에서 관리 API로.** `local.auto.tfvars`의 `public_access_cidrs`에는 현재 인터넷 출구의 공인 IPv4를 `/32`로 넣는다. VPN을 켜면 출구가 달라질 수 있다. 허용 목록은 네트워크 통과 여부를 결정하고, 로그인한 사용자가 Pod를 조회할 수 있는지는 별도 권한으로 결정한다. 실제 IP, kubeconfig, plan, state는 로컬에 보관한다. [개인 설정 예시](../infra/cluster/local.auto.tfvars.example) · [README의 접속 절차](../README.md#내-pc에서-eks-관리-api에-접속하기)
 - **워커에서 외부로.** 사설 라우팅 테이블의 `0.0.0.0/0`은 NAT로, NAT가 있는 공개 서브넷의 기본 경로는 IGW로 이어진다. S3 목적지에는 더 구체적인 엔드포인트 경로가 선택된다. 이 덕분에 ECR 이미지의 레이어를 내려받을 때 직접 S3 버킷을 만들 필요가 없다. [실습 라우팅](../infra/cluster/routes.tf) · [ECR 이미지와 S3 경로](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
-- **외부 사용자에서 댓글 API로 · 예정.** 사용자가 나중에 호출할 주소는 공개 ALB의 주소다. Ingress 규칙을 AWS Load Balancer Controller가 읽어 ALB를 구성하고, 상태 검사를 통과한 대상으로 요청을 보낸다. 이 경로를 만들 때는 공개 서브넷 선택, 보안 그룹의 허용 포트, Service의 대상 포트, 앱 상태 검사 경로를 함께 확인한다. [EKS의 ALB Ingress](https://docs.aws.amazon.com/eks/latest/userguide/alb-ingress.html)
+- **외부 사용자에서 댓글 API로 · 예정.** Terraform으로 만든 ALB가 WAF에서 허용한 요청을 사설 워커의 공통 NodePort로 전달한다. 이 포트 뒤의 Envoy 프록시가 호스트·경로를 보고 댓글 Service의 백엔드로 전달한다. Envoy Gateway 컨트롤러는 HTTPRoute를 읽어 프록시에 설정을 반영한다. ALB에서는 워커 대상의 상태를, Kubernetes에서는 앱 경로의 연결 상태를 확인한다. [Gateway API 실습 가이드](gateway-api-lab.md)
 
 서브넷 이름의 `public`은 사람을 위한 표기다. 공개 경로를 만드는 것은 그 서브넷에 연결한 라우팅 테이블의 IGW 경로다. 라우팅이 목적지 방향을 정하면 보안 그룹은 해당 리소스에 허용할 연결을 정한다. DNS는 호스트 이름을 어느 주소로 해석할지 결정한다. 따라서 사설 API 접속을 진단할 때는 VPC의 DNS 해석과 클러스터 보안 그룹의 HTTPS 허용도 살핀다. [EKS 엔드포인트와 DNS](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html)
 
@@ -65,7 +65,7 @@ flowchart LR
 | 내 PC에서 명령을 실행하는 사람 | Terraform으로 AWS 리소스를 관리하고, 허용된 Kubernetes 작업을 실행한다. | AWS 프로필의 로그인 상태, kubeconfig의 컨텍스트, 해당 IAM 주체의 클러스터 권한을 차례로 본다. `kubectl auth can-i`는 Kubernetes가 허용한 작업을 확인한다. |
 | EKS 서비스 | 클러스터 역할을 맡아 운영에 필요한 AWS API를 호출한다. | `eks_role`의 신뢰 대상은 `eks.amazonaws.com`, 연결 정책은 `AmazonEKSClusterPolicy`다. |
 | 워커 EC2 | 노드를 운영하고 ECR 이미지를 가져온다. VPC CNI가 Pod IP를 할당한다. | `node_role`의 신뢰 대상은 `ec2.amazonaws.com`이다. 이 IPv4 실습은 노드 운영·ECR pull·CNI 권한을 노드 역할에 연결했다. CNI 권한은 추후 `aws-node` 전용 역할로 분리할 수 있다. [AWS 노드 역할](https://docs.aws.amazon.com/eks/latest/userguide/create-node-role.html) |
-| 댓글 앱의 Pod · 예정 | DynamoDB의 댓글 테이블에 `PutItem`과 `Scan`을 요청한다. | Pod Identity Agent를 구성하고 앱의 namespace·ServiceAccount를 앱 전용 IAM 역할에 연결한다. AWS SDK가 임시 자격 증명을 받으므로 DB 비밀번호를 주입할 필요가 없다. [앱의 실제 호출](../app/src/main/java/dev/eks/comments/CommentsController.java) · [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html) |
+| 댓글 앱의 Pod | DynamoDB의 댓글 테이블에 `PutItem`과 `Scan`을 요청한다. | 앱의 namespace·ServiceAccount에 연결된 IAM 역할로 AWS SDK가 임시 자격 증명을 받는다. 실습에서는 댓글을 작성한 뒤 같은 ID를 조회해 이 경로를 확인했다. [앱의 실제 호출](../app/src/main/java/dev/eks/comments/CommentsController.java) · [댓글 작성·조회 기록](../histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) |
 
 **이미지를 받는 데 성공한 Pod가 댓글 저장에는 실패할 수 있을까?** 그렇다. 이미지 다운로드는 워커 역할로 이미 끝난 작업이고, 실행된 Java 앱의 DynamoDB 호출에는 앱의 자격 증명이 쓰인다. 오류가 발생한 시점과 호출 주체를 먼저 찾으면 확인할 IAM 정책이 좁혀진다.
 
@@ -114,11 +114,11 @@ kubectl --context eks-lab-dev -n kube-system describe pod "$DNS_POD"
 
 **버전 업데이트.** 먼저 현재 Kubernetes 버전과 지원 종료 일정, 제거 예정 API, CoreDNS·VPC CNI·kube-proxy의 호환 버전을 확인한다. 컨트롤 플레인은 마이너 버전 한 단계씩 올리고 워커와 부가 구성 요소도 호환되는 버전으로 맞춘다. 단계마다 4장의 조회를 반복한다. 워커가 한 대뿐인 실습에서는 교체 중 실행할 공간이 있는지도 확인한다. [EKS 업그레이드 절차](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html)
 
-**실습 중단.** 잠깐 쉴 때 `min_size=0`, `desired_size=0`, `max_size=1`을 적용하면 워커가 종료되고 시스템 Pod도 실행 자리를 잃는다. 클러스터 API, NAT 게이트웨이, EIP는 남는다. 2026-11-30 서울 실습의 세 항목 고정비는 당시 표준 지원 기준 시간당 약 $0.164였다. 장기간 쉴 때는 `terraform -chdir=infra/cluster plan -destroy`로 먼저 삭제 범위를 검토한다. 클러스터를 삭제하면 Kubernetes 객체도 사라진다. 향후 앱이 만든 로드 밸런서·영구 볼륨의 정리와 데이터 보존도 확인한다. 별도 state의 `infra/data`가 관리하는 댓글 테이블은 따로 판단한다. [비용 산정 근거와 제외 항목](../histories/2026-11-30-eks.md) · [EKS 정리 절차](https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html)
+**실습 중단.** 잠깐 쉴 때 `min_size=0`, `desired_size=0`, `max_size=1`을 적용하면 워커가 종료되고 시스템 Pod도 실행 자리를 잃는다. 클러스터 API, NAT 게이트웨이, EIP는 남는다. 2026-11-30 서울 실습의 세 항목 고정비는 당시 표준 지원 기준 시간당 약 $0.164였다. 장기간 쉴 때는 `terraform -chdir=infra/cluster plan -destroy`로 먼저 삭제 범위를 검토한다. 클러스터를 삭제하면 Kubernetes 객체도 사라진다. 공개 경로를 만든 뒤에는 워커가 0대여도 Terraform으로 만든 ALB·WAF 비용이 계속된다. 장기 중단 시 공개 리소스의 삭제 범위와 영구 볼륨의 데이터 보존도 확인한다. 별도 state의 `infra/data`가 관리하는 댓글 테이블은 따로 판단한다. [비용 산정 근거와 제외 항목](../histories/2026-11-30-eks.md) · [EKS 정리 절차](https://docs.aws.amazon.com/eks/latest/userguide/delete-cluster.html)
 
 ## 7. 다음 실습은 지금 만든 것에 어떻게 연결될까?
 
-현재는 워커와 CoreDNS를 거쳐 ECR 이미지로 배포한 댓글 Pod의 HTTP 응답까지 검증했다. 첫 요청은 빈 댓글이어서 Spring의 입력 검증에서 HTTP 400을 반환했다. 다음 단계는 Pod에 DynamoDB 권한을 부여하고 정상 댓글의 저장과 조회를 확인하는 것이다. [첫 HTTP 응답 기록](../histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답)
+댓글 Service에 포트 포워딩해 댓글을 작성하고 DynamoDB에서 같은 댓글을 읽는 경로를 검증했다. 이어서 Envoy 프록시로 포트 포워딩해 댓글 HTTPRoute의 호스트별 200·404와 ALB 상태 검사에 사용할 `/healthz`의 200 응답을 확인했다. 다음 실습은 워커의 고정 NodePort를 검증한 뒤 Terraform으로 공유 ALB와 WAF를 연결하는 것이다. [댓글 작성·조회 기록](../histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Gateway API 실습 가이드](gateway-api-lab.md)
 
 ```mermaid
 flowchart LR
@@ -135,7 +135,7 @@ Pod가 교체되면 IP가 바뀔 수 있다. Service는 일정한 이름과 주�
 | --- | --- |
 | ECR과 첫 배포 | 게시한 이미지의 digest를 Deployment에 지정하고 실제 실행 중인 컨테이너의 이미지 ID를 대조한다. 먼저 포트 포워딩으로 앱에 요청해 Pod까지의 경로를 검증한다. |
 | Pod Identity와 DynamoDB | 앱 전용 역할로 댓글 하나를 작성한다. Pod 교체 뒤 같은 댓글을 조회해 데이터의 수명이 Pod와 독립적임을 확인한다. |
-| 외부 API | 포트 포워딩으로 성공한 같은 요청을 ALB 주소로 보낸다. 실패하면 ALB 대상 상태에서 Service와 Pod까지 거슬러 올라간다. |
+| 외부 API | Envoy 프록시 Service와 공개 주소에 같은 Host·경로로 GET을 보낸다. 공개 호출만 실패하면 WAF 판정과 ALB의 워커 대상 상태, NodePort 보안 그룹과 상태 검사 경로를 확인한다. 내부 호출도 실패하면 HTTPRoute가 올바른 Gateway에 연결됐는지, 호스트·경로와 댓글 Service 포트가 일치하는지 확인한다. |
 | Jenkins와 Argo CD | Jenkins가 테스트 후 이미지를 ECR에 게시한다. 첫 실습에서는 배포할 digest를 Git에 직접 기록하고, 이후 그 갱신을 Jenkins로 자동화한다. Argo CD가 Git 변경을 반영하면 커밋 하나에서 실행 중인 이미지까지 추적한다. |
 | Prometheus와 Grafana | 댓글 API에 일정 횟수 요청을 보낸 뒤 요청 수·지연 시간·오류 지표를 확인한다. 앱 지표와 노드 자원 지표를 함께 보면서 지연 원인을 좁힌다. |
 
