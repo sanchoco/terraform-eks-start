@@ -1,6 +1,6 @@
 # Envoy Gateway로 댓글 API 공개하기
 
-EKS 내부의 `comments-api` Service를 통한 댓글 작성·조회를 확인했다. 2026-12-01에는 공유 Gateway와 댓글 HTTPRoute를 구성하고, 학습자가 3단계의 프록시 포트 포워딩에서 댓글의 호스트별 200·404와 `/healthz`의 200 응답을 확인했다. 다음 실습은 VPC 안에서 워커 사설 IP의 고정 NodePort로 `/healthz`를 호출하는 것이다. [호스트별 응답 검증 기록](../histories/2026-12-01-gateway-api.md#envoy에서-호스트별-댓글-응답-확인)
+2026-12-01 실습에서 공개 ALB의 HTTP 80을 통해 댓글을 작성하고 앱 Pod 교체 후에도 같은 댓글을 조회했다. 학습자는 같은 `GET /comments`에 테스트 헤더를 추가해 WAF 응답이 200에서 403으로 바뀌는 것도 확인했다. 아래 그림의 HTTPS는 인증서를 연결하는 후속 구성이다. [Pod 교체 후 조회](../histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](../histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인)
 
 ```mermaid
 flowchart LR

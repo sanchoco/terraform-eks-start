@@ -144,3 +144,45 @@ Kubernetes의 `apiVersion`은 API 그룹과 버전을 나타낸다. Service가 �
 공개 ALB를 생성하면 AWS가 DNS 이름을 할당한다. 해당 이름으로 HTTP 리스너에 접속할 때는 도메인 구입이나 인증서 발급이 필요하지 않다. 현재 댓글 HTTPRoute는 `api.example.test` 호스트를 요구하므로, curl에서는 URL에 ALB DNS를 쓰고 Host 헤더에 테스트 호스트를 넣어 Envoy 라우팅을 확인할 수 있다. 브라우저 주소창에서 ALB DNS로 댓글을 열려면 해당 이름을 Route의 호스트에 포함하는 방법도 있다. [AWS ALB 문서](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html) · [댓글 HTTPRoute](../deploy/comments/templates/httproute.yaml)
 
 ALB 자체가 HTTPS를 종료하려면 리스너에 인증서가 필요하다. 개인 도메인 없이 클라이언트에 HTTPS 주소를 제공하는 다른 방법으로는 CloudFront 배포의 기본 도메인과 AWS 제공 인증서를 쓸 수 있다. 이때 클라이언트에서 CloudFront까지와 CloudFront에서 ALB까지의 연결 프로토콜은 각각 설정한다. [ALB HTTPS 리스너](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html) · [CloudFront의 기본 HTTPS 주소](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https-viewers-to-cloudfront.html)
+
+## ALB 대상 그룹에서 워커 상태 확인
+
+학습자가 공유한 EC2 콘솔에서 포트 `30080`에 등록된 워커가 처음에는 `Unused`로 표시됐고 이후 `Healthy`로 바뀌었다. Terraform state에서도 ALB, HTTP 리스너, 대상 그룹, 워커 Auto Scaling 그룹 연결을 확인했다. [ALB 구성](../infra/cluster/alb.tf)
+
+상태 검사는 워커의 NodePort로 `GET /healthz`를 보내 HTTP 200을 기대한다. 이 경로에는 Envoy가 직접 응답한다. 다음 검증은 내 PC에서 ALB DNS로 `/comments`를 호출하고 댓글 HTTPRoute의 호스트 `api.example.test`를 지정해 실제 댓글 목록을 받는 것이다. [상태 검사 Route](../deploy/gateway/health-route.yaml) · [댓글 호스트 설정](../deploy/environments/dev.yaml)
+
+## 공개 ALB를 통한 댓글 조회
+
+학습자의 요청으로 에이전트가 AWS CLI에서 공개 ALB가 `active`이고 HTTP 80 리스너의 기본 동작이 Envoy 대상 그룹으로 전달하도록 설정된 것을 확인했다. 그룹에는 워커 한 대가 포트 `30080`에 `healthy`로 등록돼 있었다. [ALB 구성](../infra/cluster/alb.tf)
+
+로컬 CLI에서 포트 포워딩 없이 ALB DNS에 `curl`로 두 번 요청했다. `GET /healthz`는 HTTP 200과 본문 `ok`를 반환했다. 같은 주소로 `Host: api.example.test`를 지정한 `GET /comments`는 HTTP 200과 기존 댓글 2건이 담긴 JSON 배열을 반환했다. 각 항목에 `id`, `nickname`, `content` 필드가 있었다. [상태 검사 Route](../deploy/gateway/health-route.yaml) · [댓글 HTTPRoute](../deploy/comments/templates/httproute.yaml)
+
+## 공개 ALB를 통한 댓글 작성과 재조회
+
+학습자가 공개 ALB로 `POST /comments`를 보내 댓글을 작성한 뒤, `GET /comments` 목록에서 작성 응답과 같은 `id`를 확인했다고 보고했다. 다음 실습에서는 이 댓글을 그대로 두고 앱 Pod를 교체한 뒤, 새 Pod에서도 같은 `id`를 읽을 수 있는지 확인한다. [댓글 저장·조회 구현](../app/src/main/java/dev/eks/comments/CommentsController.java) · [댓글 Deployment](../deploy/comments/templates/deployment.yaml)
+
+## 댓글 Pod 교체 후 재조회
+
+학습자는 댓글 Pod를 교체한 뒤 공개 ALB로 다시 조회해, 교체 전에 작성한 댓글의 ID와 내용이 같았다고 확인했다. 앱은 댓글을 DynamoDB 테이블에 저장하며 새 Pod도 같은 테이블을 읽는다. [댓글 저장·조회 구현](../app/src/main/java/dev/eks/comments/CommentsController.java)
+
+## WAF 규칙 이름을 바꾸면 무엇이 교체될까?
+
+이 프로젝트의 AWS provider 5.100.0은 Web ACL 내부의 `rule`을 집합으로 관리한다. 기존 블록의 `rule.name`만 바꾸면 plan 안에서 옛 규칙에 `-`, 새 이름의 규칙에 `+`가 표시될 수 있다. 상위 리소스에는 `~`가 표시되며, provider는 같은 Web ACL의 ID로 `UpdateWebACL`을 호출해 변경된 규칙 목록을 보낸다. 적용 후 그 목록에는 새 이름의 규칙 하나가 남고 ALB 연결도 유지된다. [AWS provider의 규칙 스키마와 업데이트 구현](https://github.com/hashicorp/terraform-provider-aws/blob/v5.100.0/internal/service/wafv2/web_acl.go) · [AWS UpdateWebACL](https://docs.aws.amazon.com/waf/latest/APIReference/API_UpdateWebACL.html)
+
+Web ACL 자체의 `name`을 바꾸면 이 provider는 ACL 교체를 계획한다. Terraform 주소의 마지막 이름인 `aws_wafv2_web_acl.alb`의 `alb`만 바꾸고 싶다면, 참조를 새 주소로 고치고 `moved` 블록으로 이전 주소와 연결해 기존 AWS 객체를 계속 관리할 수 있다. [Terraform 리소스 주소 변경](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring)
+
+## Terraform 파일과 블록의 깊이는 어떻게 정할까?
+
+`terraform -chdir=infra/cluster plan`을 실행하면 Terraform은 이 디렉터리 바로 아래의 `.tf` 파일들을 하나의 루트 모듈로 읽는다. 그래서 `waf.tf`에 있는 연결 리소스가 `alb.tf`에서 선언한 `aws_lb.edge.arn`을 참조할 수 있다. 하위 디렉터리를 별도 모듈로 구성해 같은 plan에 포함하려면 부모에서 `module` 블록으로 호출한다. [Terraform 파일과 모듈 구조](https://developer.hashicorp.com/terraform/language/files)
+
+파일 안에서는 중괄호가 설정의 소속을 정한다. Web ACL 바로 아래의 `visibility_config`는 ACL 전체에, `rule` 안의 `visibility_config`는 해당 규칙에 적용된다. 같은 ACL에 규칙을 하나 더 정의할 때는 기존 `rule` 옆에 두 번째 `rule`을 둔다. [WAF 설정](../infra/cluster/waf.tf) · [Terraform 블록 문법](https://developer.hashicorp.com/terraform/language/syntax/configuration)
+
+## Gateway 배포가 Terraform 적용의 선행 조건일까?
+
+`terraform -chdir=infra/cluster graph`에서 워커를 대상 그룹에 등록하는 리소스는 EKS 노드 그룹과 ALB 대상 그룹을 참조했다. 리스너는 ALB와 대상 그룹을, WAF 연결은 ALB와 Web ACL을 참조했다. 이 그래프에는 Kubernetes Gateway나 HTTPRoute가 없다. 대상 그룹에는 숫자 포트 `30080`과 경로 `/healthz`를 미리 지정할 수 있어, Gateway를 설치하려고 `infra/cluster`의 apply를 두 번으로 나눌 필요가 없다. 별도 루트인 `infra/data`의 댓글 테이블은 클러스터 IAM 정책이 이름으로 조회하므로 먼저 존재해야 한다. [ALB와 워커 연결](../infra/cluster/alb.tf) · [테이블 조회와 IAM 정책](../infra/cluster/iam.tf)
+
+클러스터를 만든 뒤 Envoy Gateway 컨트롤러와 CRD를 설치하고, 공유 Gateway와 상태 검사 Route를 배포한다. Envoy가 고정 NodePort로 들어온 `/healthz`에 200을 반환하면 ALB의 주기적인 상태 검사가 이를 감지한다. 댓글 요청이 성공하려면 댓글 앱과 Service, 해당 호스트를 매칭하는 HTTPRoute도 준비돼야 한다. 실습 중 Envoy를 먼저 검증한 것은 각 구간의 동작을 따로 확인하기 위한 순서였다. [Envoy NodePort](../deploy/gateway/envoyproxy.yaml) · [상태 검사 Route](../deploy/gateway/health-route.yaml) · [ALB 대상 상태 검사](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html)
+
+## 공개 ALB에서 WAF 허용과 차단 확인
+
+학습자가 공개 ALB에 HTTP로 `GET /comments`를 두 번 보내 결과를 확인했다. 두 요청 모두 `Host: api.example.test`를 사용했다. 일반 요청은 `200`이었고, `x-lab-block: 1`을 추가한 요청은 WAF의 `block-lab-header` 규칙에 일치해 `403`을 반환했다. [Web ACL과 ALB 연결](../infra/cluster/waf.tf)

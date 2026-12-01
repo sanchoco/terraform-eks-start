@@ -6,7 +6,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-12-01** — 기존 AWS Load Balancer Controller의 전용 권한·연결 4건을 제거한 뒤 Terraform 변경 0건과 댓글 API 조회를 확인했다. Envoy Gateway에 고정 NodePort `30080`과 댓글 HTTPRoute를 구성하고, 프록시 포트 포워딩으로 `/comments`의 호스트별 200·404와 `/healthz`의 200 응답을 확인했다. [제거 검증](histories/2026-12-01-gateway-api.md#기존-aws-load-balancer-controller-정리-완료) · [공유 Gateway 검증](histories/2026-12-01-gateway-api.md#공유-gateway와-고정-nodeport-확인) · [호스트별 응답 검증](histories/2026-12-01-gateway-api.md#envoy에서-호스트별-댓글-응답-확인)
+- **2026-12-01** — Envoy Gateway로 전환하고 공개 ALB에서 댓글을 작성한 뒤, 앱 Pod를 교체해도 같은 댓글이 조회되는 것을 확인했다. 같은 `GET /comments` 요청에서 테스트 헤더 하나만 바꿔 WAF의 허용(`200`)과 차단(`403`)을 검증했다. [호스트별 라우팅](histories/2026-12-01-gateway-api.md#envoy에서-호스트별-댓글-응답-확인) · [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인)
 
 - **2026-11-30** — 두 가용 영역의 서브넷 라우팅과 워커·CoreDNS 상태를 검증하고, 프라이빗 ECR의 이미지로 배포한 댓글 API에서 Pod Identity를 통해 DynamoDB에 댓글을 쓰고 읽었다. 댓글 Pod를 내부 Service에 연결하고, 공개 서브넷 태그와 IAM 권한을 준비한 뒤 AWS Load Balancer Controller를 배포해 `1/1 Ready`를 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md#공개-alb용-서브넷-태그-확인) · [ECR 검증 기록](histories/2026-11-30-terraform-blocks.md#댓글-이미지-저장소-생성-확인) · [댓글 작성·조회 기록](histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Service 검증 기록](histories/2026-11-30-eks.md#댓글-service와-endpointslice-확인) · [컨트롤러 배포 기록](histories/2026-11-30-network.md#댓글-pod가-하나여도-왜-공개-alb를-쓸까)
 
@@ -14,17 +14,19 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 구현 단계
 
+**5단계 중 3단계 완료.** 다음 단계는 Jenkins와 Argo CD로 테스트부터 배포까지 자동화하는 것이다.
+
+| 단계 | 구현자 | 상태 | 작업 내용 | 완료 기준 |
+| --- | --- | --- | --- | --- |
+| 1. 댓글 API와 컨테이너 | AI | **완료** | Spring 댓글 작성·조회 API를 구현하고 DynamoDB Local [통합 테스트 2개](app/src/test/java/dev/eks/comments/CommentsApiTest.java)를 작성했다. Docker 이미지와 Compose로 앱을 실행했다. | 테스트가 통과하고 호스트 앱을 컨테이너로 교체한 뒤에도 같은 댓글이 조회된다. [검증 기록](histories/2026-11-29-comments-api.md) |
+| 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
+| 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
+| 4. Jenkins와 Argo CD | 본인 | 예정 | — | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
+| 5. Prometheus와 Grafana | 본인 | 예정 | — | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
+
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
 
 구축 후에는 “워커가 0대여도 왜 `kubectl`은 응답할까?”부터 복습한다. 리소스 의존성, 요청 경로, IAM 역할을 그림으로 따라가고 운영 명령과 장애 사례로 확인할 수 있다. [EKS 복습 가이드북](docs/eks-guidebook.md)
-
-| 단계 | 구현자 | 상태 | 완료를 확인할 결과 |
-| --- | --- | --- | --- |
-| 댓글 API와 컨테이너 | AI | 로컬 검증 완료 | [통합 테스트](app/src/test/java/dev/eks/comments/CommentsApiTest.java)에서 작성·조회를 검증했다. 앱을 컨테이너로 교체한 뒤에도 같은 댓글을 읽었다. |
-| Terraform과 EKS | 본인 | DynamoDB 생성 · EKS에서 ECR 이미지 실행 및 HTTP 응답 확인 | Terraform으로 AWS 댓글 테이블을 생성하고, ECR에 올린 앱 이미지가 EKS에서 실행된다. |
-| DynamoDB와 외부 API | 본인 | EKS 내부에서 댓글 작성·조회 확인 · Envoy 경유 호스트별 200·404 확인 · ALB와 WAF를 통한 외부 공개 예정 | WAF가 허용한 요청을 공유 ALB가 공통 NodePort로 보내고 Envoy 프록시가 HTTPRoute에 지정한 댓글 Service로 전달한다. 공개 주소에서 작성한 댓글이 Pod 교체 후에도 조회된다. |
-| Jenkins와 Argo CD | 본인 | 예정 | 테스트를 통과한 커밋의 이미지가 배포되고 실패한 커밋은 게시 단계에서 제외된다. |
-| Prometheus와 Grafana | 본인 | 후속 계획 | 테스트 호출로 늘어난 요청 수와 응답 시간을 대시보드에서 확인한다. |
 
 ## 댓글 API 설계
 
@@ -51,7 +53,7 @@ curl -sS http://127.0.0.1:8080/comments
 
 DB는 기본적으로 호스트의 `127.0.0.1:8000`, API 컨테이너에서는 `http://dynamodb:8000`으로 접근한다. 테이블 이름은 `COMMENTS_TABLE`(기본 `comments`), 로컬 엔드포인트는 `DYNAMODB_ENDPOINT`로 변경할 수 있다. 앱만 재시작하면 댓글이 유지된다. 이 실습에서는 DynamoDB Local을 메모리 모드로 실행하므로 DB 자체를 재시작하거나 `docker compose down`으로 종료하면 테스트 데이터가 사라진다.
 
-AWS 배포 시에는 `local` 프로필을 해제하고 리전과 테이블 이름을 전달한다. 앱은 SDK 기본 자격 증명 경로를 사용한다. Terraform이 준비할 테이블의 파티션 키는 문자열 `id`이며, 댓글 작성은 `PutItem`, 전체 목록 조회는 `Scan`을 사용한다.
+AWS 배포 시에는 `local` 프로필을 해제하고 리전과 테이블 이름을 전달한다. 앱은 SDK 기본 자격 증명 경로를 사용한다. Terraform으로 생성한 테이블의 파티션 키는 문자열 `id`이며, 댓글 작성은 `PutItem`, 전체 목록 조회는 `Scan`을 사용한다.
 
 ## 목표 아키텍처
 
@@ -77,9 +79,9 @@ flowchart LR
     ECR -->|이미지 제공| Pod
 ```
 
-실행 중인 댓글 앱은 Pod Identity로 IAM 역할의 임시 자격 증명을 받아 DynamoDB에 요청한다. 외부 공개 단계에서는 Terraform이 ALB·리전 WAF와 워커 Auto Scaling 그룹의 대상 그룹 연결을 관리할 예정이다. Envoy Gateway 컨트롤러가 공유 Gateway와 앱별 HTTPRoute를 읽어 Envoy 프록시에 설정을 반영한다. 프록시 Service는 공통 NodePort로 받고, 댓글 HTTPRoute는 기존 ClusterIP Service인 `comments-api:80`을 가리킨다. [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html) · [서브넷 배치와 전환 순서](docs/gateway-api-lab.md)
+실행 중인 댓글 앱은 Pod Identity로 IAM 역할의 임시 자격 증명을 받아 DynamoDB에 요청한다. Terraform은 공개 ALB의 HTTP 리스너, 리전 WAF 연결, 워커 Auto Scaling 그룹의 대상 그룹 연결을 관리한다. 현재 외부 호출은 HTTP 80으로 검증했고, 그림의 HTTPS는 후속 단계다. Envoy Gateway 컨트롤러가 공유 Gateway와 앱별 HTTPRoute를 읽어 Envoy 프록시에 설정을 반영한다. 프록시 Service는 공통 NodePort로 받고, 댓글 HTTPRoute는 기존 ClusterIP Service인 `comments-api:80`을 가리킨다. [WAF 규칙](infra/cluster/waf.tf) · [EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-id-how-it-works.html) · [서브넷 배치와 전환 순서](docs/gateway-api-lab.md)
 
-간헐적인 실습 트래픽을 가정해 DynamoDB의 읽기·쓰기 용량은 요청량에 따라 과금되는 온디맨드 방식을 후보로 둔다. 예산에는 테이블 저장 공간과 EKS 등 주변 인프라 비용도 포함한다. [DynamoDB 온디맨드 용량](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/on-demand-capacity-mode.html)
+간헐적인 실습 트래픽을 가정해 DynamoDB 테이블은 읽기·쓰기 요청량에 따라 과금되는 온디맨드 방식(`PAY_PER_REQUEST`)으로 구성했다. 예산에는 테이블 저장 공간과 EKS 등 주변 인프라 비용도 포함한다. [DynamoDB 온디맨드 용량](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/on-demand-capacity-mode.html)
 
 ## 저장소 구성
 
