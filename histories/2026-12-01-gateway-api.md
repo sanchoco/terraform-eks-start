@@ -117,3 +117,30 @@ Kubernetes의 `apiVersion`은 API 그룹과 버전을 나타낸다. Service가 �
 ## 포트 포워딩으로 healthz 응답 확인
 
 학습자가 Envoy 프록시 Service로 포트 포워딩해 `GET /healthz`에서 HTTP 200과 본문 `ok`를 확인했다. 이 호출은 Envoy의 직접 응답 규칙을 검증했다. 워커 사설 IP의 NodePort `30080`으로 들어오는 경로는 VPC 안에서 별도로 확인한다. [상태 검사 Route](../deploy/gateway/health-route.yaml)
+
+## NodePort 점검 Pod가 시작되지 않은 이유
+
+학습자가 같은 이름으로 점검 Pod를 다시 만들 때 `AlreadyExists`를 받았다. EKS에서 기존 Pod를 조회한 결과, 안내에 사용한 `curlimages/curl:8.23.0.2` 태그를 레지스트리에서 찾지 못해 `ImagePullBackOff` 상태였다. 컨테이너가 시작되기 전이라 NodePort로 요청을 보내는 단계까지 도달하지 못했다. Docker Hub 매니페스트에서 대체 태그 `curlimages/curl:8.17.0`과 워커용 `linux/amd64` 이미지를 확인했다. 이 태그로 재시도해 `/healthz`의 200 응답을 확인할 예정이다.
+
+## ALB에서 워커로 가는 요청에 왜 egress와 ingress가 모두 필요할까?
+
+보안 그룹이 붙은 리소스를 기준으로 들어오는 연결이 ingress, 나가는 연결이 egress다. 사용자가 ALB의 HTTPS 리스너에 접속하는 연결과, ALB가 워커의 NodePort에 접속하는 연결은 별개다. 워커로 가는 연결은 ALB에서 보면 egress이고 워커에서 보면 ingress다. 대상 그룹은 전달할 대상과 포트를 정하고, 보안 그룹은 그 연결을 허용할 범위를 정한다. [AWS ALB 보안 그룹](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-update-security-groups.html)
+
+```text
+사용자 ── TCP 443 ──▶ ALB                   ALB ingress
+                     ALB ── TCP 30080 ──▶ 워커   ALB egress · 워커 ingress
+```
+
+한 TCP 규칙의 `from_port`와 `to_port`는 허용할 목적지 포트 범위의 양 끝이다. 포트 하나만 허용하면 두 값이 같다. AWS 보안 그룹은 허용된 연결을 추적하므로, Envoy의 응답과 ALB가 클라이언트로 보내는 응답에는 각각의 연결에 대한 역방향 규칙을 추가할 필요가 없다. [AWS 보안 그룹의 연결 추적](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html)
+
+## ALB의 for 표현식은 어떻게 공개 서브넷 ID만 고를까?
+
+`for_each = var.subnets`로 서브넷을 만들면 입력 맵의 키가 리소스 인스턴스의 키가 된다. 예를 들어 `var.subnets["public-a"].public`에는 작성자가 정한 공개 여부가, `aws_subnet.eks["public-a"].id`에는 AWS 서브넷 ID가 있다. 두 값을 같은 키로 찾을 수 있다. [서브넷 입력](../infra/cluster/variable.tf) · [서브넷 생성](../infra/cluster/subnets.tf)
+
+`[for name, subnet in aws_subnet.eks : subnet.id if var.subnets[name].public]`에서 `name`은 현재 키, `subnet`은 해당 리소스다. `if` 조건이 참인 항목마다 콜론 뒤의 `subnet.id`를 결과에 담는다. 현재 입력에서는 `public-a`와 `public-b` 두 서브넷의 ID가 ALB에 전달된다. [ALB 설정](../infra/cluster/alb.tf) · [Terraform for 표현식](https://developer.hashicorp.com/terraform/language/expressions/for)
+
+## 개인 도메인이나 인증서 없이 ALB로 댓글 API를 호출할 수 있을까?
+
+공개 ALB를 생성하면 AWS가 DNS 이름을 할당한다. 해당 이름으로 HTTP 리스너에 접속할 때는 도메인 구입이나 인증서 발급이 필요하지 않다. 현재 댓글 HTTPRoute는 `api.example.test` 호스트를 요구하므로, curl에서는 URL에 ALB DNS를 쓰고 Host 헤더에 테스트 호스트를 넣어 Envoy 라우팅을 확인할 수 있다. 브라우저 주소창에서 ALB DNS로 댓글을 열려면 해당 이름을 Route의 호스트에 포함하는 방법도 있다. [AWS ALB 문서](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html) · [댓글 HTTPRoute](../deploy/comments/templates/httproute.yaml)
+
+ALB 자체가 HTTPS를 종료하려면 리스너에 인증서가 필요하다. 개인 도메인 없이 클라이언트에 HTTPS 주소를 제공하는 다른 방법으로는 CloudFront 배포의 기본 도메인과 AWS 제공 인증서를 쓸 수 있다. 이때 클라이언트에서 CloudFront까지와 CloudFront에서 ALB까지의 연결 프로토콜은 각각 설정한다. [ALB HTTPS 리스너](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/create-https-listener.html) · [CloudFront의 기본 HTTPS 주소](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/using-https-viewers-to-cloudfront.html)

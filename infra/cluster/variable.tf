@@ -32,3 +32,9 @@ variable "comments_table_name" {
   type        = string
   default     = "comments"
 }
+
+variable "envoy_node_port" {
+  description = "쿠버네티스 게이트웨이 envoy 포트"
+  type        = number
+  default     = 30080
+}
