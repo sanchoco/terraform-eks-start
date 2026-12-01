@@ -91,3 +91,36 @@ resource "aws_eks_pod_identity_association" "comments_app" {
   service_account = "comments-api"
   role_arn        = aws_iam_role.comments_app.arn
 }
+
+resource "aws_iam_role" "jenkins" {
+  name = "jenkins_role"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = ["sts:AssumeRole", "sts:TagSession"]
+        Effect = "Allow"
+        Sid    = ""
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "jenkins" {
+  for_each = toset([
+    "AmazonEBSCSIDriverPolicyV2",
+  ])
+  role       = aws_iam_role.jenkins.name
+  policy_arn = "arn:aws:iam::aws:policy/${each.value}"
+}
+
+resource "aws_eks_pod_identity_association" "jenkins" {
+  cluster_name    = aws_eks_cluster.eks.name
+  namespace       = "kube-system"
+  service_account = "ebs-csi-controller-sa"
+  role_arn        = aws_iam_role.jenkins.arn
+
+}

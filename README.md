@@ -6,7 +6,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-12-01** — Envoy Gateway로 전환하고 공개 ALB에서 댓글을 작성한 뒤, 앱 Pod를 교체해도 같은 댓글이 조회되는 것을 확인했다. 같은 `GET /comments` 요청에서 테스트 헤더 하나만 바꿔 WAF의 허용(`200`)과 차단(`403`)을 검증했다. [호스트별 라우팅](histories/2026-12-01-gateway-api.md#envoy에서-호스트별-댓글-응답-확인) · [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인)
+- **2026-12-01** — 공개 ALB와 Envoy Gateway에서 댓글을 작성하고 Pod 교체 후 같은 댓글을 조회했으며, 테스트 헤더에 따른 WAF 허용(`200`)과 차단(`403`)을 검증했다. Jenkins 저장소용 EBS CSI 드라이버와 Pod Identity를 구성하고, AWS provider를 6.23.0으로 올린 세 Terraform 루트에서 `default` 로그인으로 변경 0건을 확인했다. [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) · [인증 전환 검증](histories/2026-12-01-aws-login.md)
 
 - **2026-11-30** — 두 가용 영역의 서브넷 라우팅과 워커·CoreDNS 상태를 검증하고, 프라이빗 ECR의 이미지로 배포한 댓글 API에서 Pod Identity를 통해 DynamoDB에 댓글을 쓰고 읽었다. 댓글 Pod를 내부 Service에 연결하고, 공개 서브넷 태그와 IAM 권한을 준비한 뒤 AWS Load Balancer Controller를 배포해 `1/1 Ready`를 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md#공개-alb용-서브넷-태그-확인) · [ECR 검증 기록](histories/2026-11-30-terraform-blocks.md#댓글-이미지-저장소-생성-확인) · [댓글 작성·조회 기록](histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Service 검증 기록](histories/2026-11-30-eks.md#댓글-service와-endpointslice-확인) · [컨트롤러 배포 기록](histories/2026-11-30-network.md#댓글-pod가-하나여도-왜-공개-alb를-쓸까)
 
@@ -21,7 +21,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 | 1. 댓글 API와 컨테이너 | AI | **완료** | Spring 댓글 작성·조회 API를 구현하고 DynamoDB Local [통합 테스트 2개](app/src/test/java/dev/eks/comments/CommentsApiTest.java)를 작성했다. Docker 이미지와 Compose로 앱을 실행했다. | 테스트가 통과하고 호스트 앱을 컨테이너로 교체한 뒤에도 같은 댓글이 조회된다. [검증 기록](histories/2026-11-29-comments-api.md) |
 | 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
 | 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
-| 4. Jenkins와 Argo CD | 본인 | 예정 | — | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
+| 4. Jenkins와 Argo CD | 본인 | 진행 중 | Jenkins 컨트롤러의 설정과 빌드 기록을 저장할 EBS 볼륨을 준비하기 위해 EKS에 EBS CSI 드라이버와 Pod Identity를 구성했다. | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
 | 5. Prometheus와 Grafana | 본인 | 예정 | — | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
@@ -130,16 +130,12 @@ flowchart LR
 ```sh
 export AWS_PROFILE=default  # 이름 있는 프로필을 쓰면 해당 이름으로 변경
 export AWS_REGION=ap-northeast-2
+aws login --profile "$AWS_PROFILE"  # 콘솔 로그인 세션을 시작하거나 갱신할 때
 aws sts get-caller-identity >/dev/null && echo "AWS 인증 성공"
 curl -4 -fsS https://checkip.amazonaws.com
 ```
 
-이 실습에서는 AWS CLI의 `default` 콘솔 로그인 세션을 Terraform용 프로필에 전달했다. 같은 방식을 쓰려면 로컬 `~/.aws/config`에 아래 프로필을 추가하고, `aws login --profile default`로 로그인한 뒤 `export AWS_PROFILE=terraform-lab`을 설정한다. 세션 만료 시에도 로그인할 대상은 `default`다. [AWS CLI 콘솔 로그인](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) · [임시 자격 증명을 전달하는 credential_process](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
-
-```ini
-[profile terraform-lab]
-credential_process = aws configure export-credentials --profile default --format process
-```
+세 Terraform 루트는 AWS provider 6.23.0을 사용한다. 이 버전은 AWS CLI와 같은 `default` 콘솔 로그인 세션을 직접 읽는다. 기존 5.100.0 환경에서 사용했던 `terraform-lab` 프로필과의 비교는 학습 기록에 정리했다. [두 프로필의 인증 비교](histories/2026-12-01-aws-login.md) · [AWS CLI 콘솔 로그인](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
 
 **2. 허용 목록 작성.** 처음 한 번 예시 파일을 복사한다. 로컬 파일이 이미 있으면 그 파일을 편집한다.
 
