@@ -1,3 +1,19 @@
+def lookupImageForCommit() {
+    container('awscli') {
+        return sh(
+            returnStdout: true,
+            script: '''
+                set -eu
+                aws ecr batch-get-image \
+                  --repository-name "${ECR_REPOSITORY_URI#*/}" \
+                  --image-ids "imageTag=$IMAGE_TAG" \
+                  --query 'not_null(images[0].imageId.imageDigest, failures[0].failureCode)' \
+                  --output text
+            '''
+        ).trim()
+    }
+}
+
 podTemplate(yaml: '''
 apiVersion: v1
 kind: Pod
@@ -38,6 +54,12 @@ spec:
       volumeMounts:
       - name: ecr-auth
         mountPath: /run/ecr-auth
+    - name: yq
+      image: mikefarah/yq:4.54.3
+      command: ["sleep", "86400"]
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
   volumes:
     - name: buildkitd
       emptyDir: {}
@@ -102,6 +124,14 @@ spec:
             }
         }
         stage('Build image') {
+            def existing = lookupImageForCommit()
+            if (existing ==~ /sha256:[0-9a-f]{64}/) {
+                echo "이미 게시한 이미지 재사용: ${env.IMAGE_TAG}"
+                return  // 이 Build image 단계만 종료
+            }
+            if (existing != 'ImageNotFound') {
+                error "ECR 이미지 조회 실패: ${existing}"
+            }
             container('buildkit') {
                 sh '''
                     set -eu
@@ -117,20 +147,46 @@ spec:
             }
         }
         stage('Verify ECR image') {
-            container('awscli') {
+            def digest = lookupImageForCommit()
+            if (!(digest ==~ /sha256:[0-9a-f]{64}/)) {
+                error "게시한 이미지의 digest를 확인할 수 없습니다: ${digest}"
+            }
+            env.IMAGE_DIGEST = digest
+            echo "Git ${env.IMAGE_TAG} → ECR ${env.IMAGE_DIGEST}"
+        }
+        stage('Update dev image digest') {
+            container('yq') {
                 sh '''
                     set -eu
-                    repository=${ECR_REPOSITORY_URI#*/}
-                    digest=$(aws ecr batch-get-image \
-                        --repository-name "$repository" \
-                        --image-ids "imageTag=$IMAGE_TAG" \
-                        --query 'images[0].imageId.imageDigest' \
-                        --output text)
-
-                    printf '%s\\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'
-                    echo "Git commit: $IMAGE_TAG"
-                    echo "ECR digest: $digest"
+                    values=deploy/environments/dev.yaml
+                    current=$(yq -e '.image.digest' "$values")
+                    if [ "$current" != "$IMAGE_DIGEST" ]; then
+                        yq -i '.image.digest = strenv(IMAGE_DIGEST)' "$values"
+                    fi
                 '''
+            }
+
+            def changed = sh(
+                script: 'git diff --name-only -- deploy/environments/dev.yaml',
+                returnStdout: true
+            ).trim()
+
+            if (!changed) {
+                echo 'dev에 이미 같은 digest가 기록돼 있습니다.'
+                return
+            }
+
+            sh '''
+                set -eu
+                git -c user.name=comments-ci -c user.email=comments-ci@example.invalid \
+                commit -m "dev 댓글 이미지 갱신: $IMAGE_TAG" -- deploy/environments/dev.yaml
+            '''
+
+            withCredentials([gitUsernamePassword(
+                credentialsId: 'github-app-digest-writer',
+                gitToolName: 'Default'
+            )]) {
+                sh 'git push origin HEAD:refs/heads/main'
             }
         }
     }

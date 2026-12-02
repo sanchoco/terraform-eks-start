@@ -1,2 +1,6 @@
 persistence:
   storageClass: jenkins-gp3
+
+controller:
+  additionalPlugins:
+    - "github-branch-source:1988.v87ea_66346560"
