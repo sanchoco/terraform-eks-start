@@ -61,3 +61,9 @@ flowchart LR
 노트북에서 노드 A의 IP를 지정하면 첫 도착지는 A다. 그 뒤 어느 댓글 Pod가 처리할지는 요청 경로에 따라 정해진다. 컨트롤 플레인은 Service의 라벨 선택자와 Pod 준비 상태에 따라 대상 목록인 EndpointSlice를 갱신한다. 댓글 Service에 직접 연결하는 NodePort 예시에서는 kube-proxy의 기본 iptables 규칙이 새 TCP 연결마다 후보를 무작위로 선택한다. HTTP 연결 하나를 재사용하면 여러 요청이 같은 Pod에서 처리될 수 있다. [Kubernetes Service 전달 규칙](https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-mode-iptables)
 
 K3s의 Traefik Ingress를 사용하면 기본 설정에서 Traefik이 준비된 Pod IP로 HTTP 요청을 직접 전달한다. 기본 알고리즘은 가중 라운드로빈이며, 가중치가 같으면 요청을 고르게 순환시킨다. 배포 버전별 비율이 필요하면 Gateway API를 지원하는 구성에서 HTTPRoute의 두 Service에 가중치 9와 1을 줘 v1과 v2에 약 90%와 10%를 보낼 수 있다. 실제 댓글 차트는 복제본이 하나이므로 준비된 대상도 하나다. [Traefik Ingress의 백엔드 선택](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/) · [Traefik 분산 방식](https://doc.traefik.io/traefik/reference/routing-configuration/http/load-balancing/service/) · [Gateway API 가중치 분배](https://gateway-api.sigs.k8s.io/guides/traffic-splitting/)
+
+## 댓글 API는 ClusterIP를 쓰고 Envoy는 NodePort를 쓰는 이유가 뭘까?
+
+댓글 Pod가 교체돼도 같은 네임스페이스의 클라이언트는 `comments-api:80`으로 호출할 수 있다. 댓글 Service의 유형은 ClusterIP이며, 내부 DNS 이름이 가리키는 가상 IP와 포트가 준비된 댓글 Pod의 `8080`에 연결된다. NodePort는 이런 내부 접근에 더해 각 워커의 IP에서 같은 번호의 포트로 Service에 접근할 수 있게 한다. [댓글 Service](../deploy/comments/templates/service.yaml) · [Kubernetes Service 유형](https://kubernetes.io/docs/concepts/services-networking/service/#publishing-services-service-types)
+
+이 실습의 공개 ALB는 워커를 대상으로 등록하고 사설 워커의 `30080`으로 요청을 보낸다. 이 NodePort의 대상은 Envoy 프록시다. Envoy는 댓글 HTTPRoute의 호스트와 경로에 맞는 요청을 댓글 Service가 가리키는 백엔드로 전달한다. 따라서 댓글 앱마다 워커 포트를 하나씩 할당할 필요가 없다. [ALB 대상 그룹](../infra/cluster/alb.tf) · [Envoy NodePort](../deploy/gateway/envoyproxy.yaml) · [댓글 HTTPRoute](../deploy/comments/templates/httproute.yaml)
