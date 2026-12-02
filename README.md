@@ -20,7 +20,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 │   ├── environments/    # dev에 배포할 이미지 digest와 라우팅 설정
 │   ├── gateway/         # Envoy Gateway 설치와 공유 NodePort·상태 검사 경로 설정
 │   ├── jenkins/         # Jenkins 설치와 영구 볼륨·빌드용 ServiceAccount 설정
-│   └── argocd/          # Argo CD 설치 스크립트와 Helm 설정값
+│   └── argocd/          # Argo CD 설치 설정과 dev 댓글 Application 템플릿
 ├── Jenkinsfile          # 댓글 앱을 테스트하고 이미지를 빌드해 ECR에 게시하는 파이프라인
 ├── docs/                # EKS 운영 복습 가이드와 외부 요청 라우팅 실습 문서
 ├── histories/           # 학습 질문, 설계 결정, 검증 결과를 날짜별로 정리한 기록
@@ -37,7 +37,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 | 1. 댓글 API와 컨테이너 | AI | **완료** | Spring 댓글 작성·조회 API를 구현하고 DynamoDB Local [통합 테스트 2개](app/src/test/java/dev/eks/comments/CommentsApiTest.java)를 작성했다. Docker 이미지와 Compose로 앱을 실행했다. | 테스트가 통과하고 호스트 앱을 컨테이너로 교체한 뒤에도 같은 댓글이 조회된다. [검증 기록](histories/2026-11-29-comments-api.md) |
 | 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
 | 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
-| 4. Jenkins와 Argo CD | 본인 | 진행 중 | EKS에서 EBS CSI와 Pod Identity를 구성해 Jenkins에 8Gi PVC를 연결하고 댓글 앱 JAR를 생성했다. 로컬 kind의 Jenkins에서도 [파이프라인](Jenkinsfile)을 실행해 테스트 2개와 BuildKit 이미지 생성을 확인했다. EKS에서 [빌드 Pod가 전용 ServiceAccount로 실행됨](histories/2026-12-02-jenkins.md)을 확인했다. **ECR 게시·dev 수동 배포 확인 완료.** 게시된 digest로 실행 중인 Pod와 공개 댓글 조회를 검증했다. | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
+| 4. Jenkins와 Argo CD | 본인 | 진행 중 | EKS에서 EBS CSI와 Pod Identity를 구성해 Jenkins에 8Gi PVC를 연결하고 댓글 앱 JAR를 생성했다. 로컬 kind의 Jenkins에서도 [파이프라인](Jenkinsfile)을 실행해 테스트 2개와 BuildKit 이미지 생성을 확인했다. EKS에서 [빌드 Pod가 전용 ServiceAccount로 실행됨](histories/2026-12-02-jenkins.md)을 확인했다. **ECR 게시·dev 수동 배포·Argo CD 수동 동기화 완료.** 공개 댓글 조회와 Argo CD에서 댓글 리소스 4개의 동기화를 확인했다. [Application 검증](histories/2026-12-02-argocd.md#dev-댓글-application의-수동-동기화) | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
 | 5. Prometheus와 Grafana | 본인 | 예정 | — | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
@@ -46,7 +46,7 @@ Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작
 
 ## 타임라인
 
-- **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 커밋 `2ad2fc1`의 ECR·dev 이미지 digest 일치를 확인했고, Helm 리비전 6에서 공개 ALB의 `GET /comments`가 `200`을 반환했다. Jenkins와 Envoy Gateway의 설치 과정을 스크립트로 정리하고 로컬에서 차트와 실행 인자를 검증했다. [Jenkins 및 dev 배포](histories/2026-12-02-jenkins.md) · [설치 스크립트 검증](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트)
+- **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 커밋 `2ad2fc1`의 ECR·dev 이미지 digest 일치를 확인했고, Helm 리비전 6에서 공개 ALB의 `GET /comments`가 `200`을 반환했다. Jenkins·Envoy Gateway 설치 스크립트를 로컬에서 검증했고, Argo CD에서 댓글 리소스 4개가 동기화된 뒤 Application의 `Synced`와 `Healthy`를 확인했다. [Jenkins 및 dev 배포](histories/2026-12-02-jenkins.md) · [설치 스크립트 검증](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트) · [Argo CD 동기화](histories/2026-12-02-argocd.md#dev-댓글-application의-수동-동기화)
 
 - **2026-12-01** — 공개 ALB와 Envoy Gateway에서 댓글을 작성하고 Pod 교체 후 같은 댓글을 조회했으며, WAF 허용(`200`)과 차단(`403`), AWS provider 전환 후 세 Terraform 루트의 변경 0건을 확인했다. EKS의 Jenkins에서 댓글 앱 JAR를 생성했고, 로컬 kind에서 통합 테스트 2개와 OCI 이미지 빌드에 성공했으며, EKS에서 댓글 빌드용 ServiceAccount와 IAM 역할 연결을 확인했다. [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) · [Jenkins 실행과 권한 설정](histories/2026-12-01-jenkins.md) · [인증 전환 검증](histories/2026-12-01-aws-login.md)
 
@@ -111,9 +111,9 @@ flowchart LR
 
 ## 배포 이미지 버전 관리
 
-배포 실습에서는 이 저장소의 `deploy/`를 Argo CD의 소스로 사용할 예정이다. 현재 Jenkins는 소스 커밋 SHA를 태그로 붙여 테스트한 이미지를 ECR에 게시하고, ECR에서 조회한 digest를 빌드 로그에 출력한다. 첫 dev 배포에서는 이 값을 `deploy/environments/dev.yaml`에 수동으로 반영해 `f63244e`로 커밋했다. ECR 저장소 URI는 클러스터를 구성할 때 환경별로 한 번 지정하고, 배포 시 URI와 Git의 digest를 합쳐 `<ECR 저장소 URI>@sha256:<digest>`를 만든다. 예를 들어 Helm을 쓰면 저장소 URI를 Argo CD Application의 파라미터로 전달할 수 있다. [Argo CD의 Helm 파라미터](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters)
+Argo CD의 `comments-api` Application은 `main` 브랜치의 `deploy/comments` 차트와 `deploy/environments/dev.yaml`을 읽는다. 현재 Jenkins는 소스 커밋 SHA를 태그로 붙여 테스트한 이미지를 ECR에 게시하고, ECR에서 조회한 digest를 빌드 로그에 출력한다. 첫 dev 배포에서는 이 값을 `deploy/environments/dev.yaml`에 수동으로 반영해 `f63244e`로 커밋했다. ECR 저장소 URI는 클러스터를 구성할 때 환경별로 한 번 지정하고, 배포 시 URI와 Git의 digest를 합쳐 `<ECR 저장소 URI>@sha256:<digest>`를 만든다. 실습에서는 Terraform 출력값을 Application 템플릿의 `image.repository`에 주입했다. [댓글 Application 템플릿](deploy/argocd/applications/comments-dev.yaml.tmpl) [Argo CD의 Helm 파라미터](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters)
 
-수동 변경으로 배포를 확인한 뒤에는 Jenkins가 그 한 줄을 갱신하도록 자동화할 계획이다. `deploy/`만 바뀐 커밋에서는 Jenkins의 앱 빌드 단계를 건너뛰고, Argo CD가 변경된 배포 설정을 EKS에 동기화한다.
+현재 Argo CD 동기화는 수동이다. 다음 실습에서는 Jenkins가 dev 이미지 digest를 Git에 기록하고, 배포 설정만 바뀐 커밋에서는 앱 빌드를 건너뛰도록 구성할 예정이다.
 
 ## 내 AWS 환경에서 재사용하기
 
