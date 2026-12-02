@@ -47,7 +47,8 @@ spec:
 ''') {
     node(POD_LABEL) {
         stage('Checkout') {
-            checkout scm
+            def checkoutInfo = checkout scm
+            env.LAST_SUCCESSFUL_COMMIT = checkoutInfo.GIT_PREVIOUS_SUCCESSFUL_COMMIT ?: ''
             env.IMAGE_TAG = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
             sh 'test -f app/pom.xml'
         }
