@@ -4,15 +4,29 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 익숙한 Spring 댓글 API 구현과 로컬 테스트, 컨테이너화는 AI에 맡긴다. 나는 Terraform으로 EKS를 구성하고, Jenkins가 테스트한 커밋의 이미지를 ECR에 게시한 뒤 Argo CD가 해당 버전을 배포하도록 CI/CD를 연결한다. 소스 커밋부터 실행 중인 Pod까지 직접 추적하면서, 배포가 멈췄을 때 어느 단계부터 확인할지 설명할 수 있는 수준까지 이해를 다지고자 한다.
 
-## 타임라인
+## 디렉토리 구조
 
-- **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount를 확인하고, 커밋 `2ad2fc1`로 게시된 ECR 이미지와 dev에 배포한 이미지의 digest가 일치함을 검증했다. Helm 리비전 6에서 댓글 Pod가 준비 상태가 된 뒤 공개 ALB의 `GET /comments`가 `200`을 반환했다. [Jenkins 및 dev 배포 검증 기록](histories/2026-12-02-jenkins.md)
-
-- **2026-12-01** — 공개 ALB와 Envoy Gateway에서 댓글을 작성하고 Pod 교체 후 같은 댓글을 조회했으며, WAF 허용(`200`)과 차단(`403`), AWS provider 전환 후 세 Terraform 루트의 변경 0건을 확인했다. EKS의 Jenkins에서 댓글 앱 JAR를 생성했고, 로컬 kind에서 통합 테스트 2개와 OCI 이미지 빌드에 성공했으며, EKS에서 댓글 빌드용 ServiceAccount와 IAM 역할 연결을 확인했다. [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) · [Jenkins 실행과 권한 설정](histories/2026-12-01-jenkins.md) · [인증 전환 검증](histories/2026-12-01-aws-login.md)
-
-- **2026-11-30** — 두 가용 영역의 서브넷 라우팅과 워커·CoreDNS 상태를 검증하고, 프라이빗 ECR의 이미지로 배포한 댓글 API에서 Pod Identity를 통해 DynamoDB에 댓글을 쓰고 읽었다. 댓글 Pod를 내부 Service에 연결하고, 공개 서브넷 태그와 IAM 권한을 준비한 뒤 AWS Load Balancer Controller를 배포해 `1/1 Ready`를 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md#공개-alb용-서브넷-태그-확인) · [ECR 검증 기록](histories/2026-11-30-terraform-blocks.md#댓글-이미지-저장소-생성-확인) · [댓글 작성·조회 기록](histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Service 검증 기록](histories/2026-11-30-eks.md#댓글-service와-endpointslice-확인) · [컨트롤러 배포 기록](histories/2026-11-30-network.md#댓글-pod가-하나여도-왜-공개-alb를-쓸까)
-
-- **2026-11-29** — 공개 저장소의 Git 훅과 댓글 API 통합 테스트를 검증하고, 호스트 앱을 컨테이너로 교체한 뒤에도 기존 댓글이 조회되는 것을 확인했다. Terraform으로 서울 리전에 DynamoDB `comments` 테이블을 생성하고, 테이블 상태가 `ACTIVE`이며 후속 plan의 변경이 0건임을 확인했다. [Git 훅 기록](histories/2026-11-29-project-scope.md) · [앱 실행 기록](histories/2026-11-29-comments-api.md) · [Terraform 실습 기록](histories/2026-11-29-terraform-guide.md)
+```text
+.
+├── app/                 # Spring 댓글 API와 로컬 실행용 Dockerfile·Compose 설정
+│   ├── src/main/        # 댓글을 작성·조회하고 DynamoDB에 접근하는 Java 코드
+│   └── src/test/        # DynamoDB Local을 사용하는 댓글 API 통합 테스트
+├── infra/               # AWS 리소스를 생성하는 Terraform 구성
+│   ├── data/            # 댓글을 저장하는 DynamoDB 테이블
+│   ├── registry/        # 댓글 앱 이미지를 보관하는 프라이빗 ECR 저장소
+│   └── cluster/         # EKS와 워커 노드, 네트워크, IAM, ALB·WAF
+├── deploy/              # Kubernetes에 적용하는 Helm 차트와 배포 설정
+│   ├── comments/        # 댓글 앱의 Deployment, Service, HTTPRoute를 정의하는 Helm 차트
+│   ├── environments/    # dev에 배포할 이미지 digest와 라우팅 설정
+│   ├── gateway/         # Envoy Gateway 설치와 공유 NodePort·상태 검사 경로 설정
+│   ├── jenkins/         # Jenkins 설치와 영구 볼륨·빌드용 ServiceAccount 설정
+│   └── argocd/          # Argo CD 설치 스크립트와 Helm 설정값
+├── Jenkinsfile          # 댓글 앱을 테스트하고 이미지를 빌드해 ECR에 게시하는 파이프라인
+├── docs/                # EKS 운영 복습 가이드와 외부 요청 라우팅 실습 문서
+├── histories/           # 학습 질문, 설계 결정, 검증 결과를 날짜별로 정리한 기록
+├── .githooks/           # 커밋·푸시 전에 금지 파일과 시크릿을 검사하는 Git 훅
+└── tests/               # 가짜 데이터로 Git 훅의 차단 동작을 확인하는 테스트
+```
 
 ## 구현 단계
 
@@ -29,6 +43,16 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
 
 구축 후에는 “워커가 0대여도 왜 `kubectl`은 응답할까?”부터 복습한다. 리소스 의존성, 요청 경로, IAM 역할을 그림으로 따라가고 운영 명령과 장애 사례로 확인할 수 있다. [EKS 복습 가이드북](docs/eks-guidebook.md)
+
+## 타임라인
+
+- **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 커밋 `2ad2fc1`의 ECR·dev 이미지 digest 일치를 확인했고, Helm 리비전 6에서 공개 ALB의 `GET /comments`가 `200`을 반환했다. Jenkins와 Envoy Gateway의 설치 과정을 스크립트로 정리하고 로컬에서 차트와 실행 인자를 검증했다. [Jenkins 및 dev 배포](histories/2026-12-02-jenkins.md) · [설치 스크립트 검증](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트)
+
+- **2026-12-01** — 공개 ALB와 Envoy Gateway에서 댓글을 작성하고 Pod 교체 후 같은 댓글을 조회했으며, WAF 허용(`200`)과 차단(`403`), AWS provider 전환 후 세 Terraform 루트의 변경 0건을 확인했다. EKS의 Jenkins에서 댓글 앱 JAR를 생성했고, 로컬 kind에서 통합 테스트 2개와 OCI 이미지 빌드에 성공했으며, EKS에서 댓글 빌드용 ServiceAccount와 IAM 역할 연결을 확인했다. [Pod 교체 후 조회](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) · [Jenkins 실행과 권한 설정](histories/2026-12-01-jenkins.md) · [인증 전환 검증](histories/2026-12-01-aws-login.md)
+
+- **2026-11-30** — 두 가용 영역의 서브넷 라우팅과 워커·CoreDNS 상태를 검증하고, 프라이빗 ECR의 이미지로 배포한 댓글 API에서 Pod Identity를 통해 DynamoDB에 댓글을 쓰고 읽었다. 댓글 Pod를 내부 Service에 연결하고, 공개 서브넷 태그와 IAM 권한을 준비한 뒤 AWS Load Balancer Controller를 배포해 `1/1 Ready`를 확인했다. [네트워크 검증 기록](histories/2026-11-30-network.md#공개-alb용-서브넷-태그-확인) · [ECR 검증 기록](histories/2026-11-30-terraform-blocks.md#댓글-이미지-저장소-생성-확인) · [댓글 작성·조회 기록](histories/2026-11-30-eks.md#eks에서-댓글-작성과-조회) · [Service 검증 기록](histories/2026-11-30-eks.md#댓글-service와-endpointslice-확인) · [컨트롤러 배포 기록](histories/2026-11-30-network.md#댓글-pod가-하나여도-왜-공개-alb를-쓸까)
+
+- **2026-11-29** — 공개 저장소의 Git 훅과 댓글 API 통합 테스트를 검증하고, 호스트 앱을 컨테이너로 교체한 뒤에도 기존 댓글이 조회되는 것을 확인했다. Terraform으로 서울 리전에 DynamoDB `comments` 테이블을 생성하고, 테이블 상태가 `ACTIVE`이며 후속 plan의 변경이 0건임을 확인했다. [Git 훅 기록](histories/2026-11-29-project-scope.md) · [앱 실행 기록](histories/2026-11-29-comments-api.md) · [Terraform 실습 기록](histories/2026-11-29-terraform-guide.md)
 
 ## 댓글 API 설계
 
@@ -85,20 +109,11 @@ flowchart LR
 
 간헐적인 실습 트래픽을 가정해 DynamoDB 테이블은 읽기·쓰기 요청량에 따라 과금되는 온디맨드 방식(`PAY_PER_REQUEST`)으로 구성했다. 예산에는 테이블 저장 공간과 EKS 등 주변 인프라 비용도 포함한다. [DynamoDB 온디맨드 용량](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/on-demand-capacity-mode.html)
 
-## 저장소 구성
+## 배포 이미지 버전 관리
 
-배포 실습에서는 이 저장소의 `deploy/`를 Argo CD의 소스로 사용할 예정이다. Jenkins가 테스트를 통과한 이미지에 소스 커밋 SHA를 태그로 붙여 각자 사용하는 ECR에 게시한다. 첫 배포에서는 학습자가 게시 결과의 digest를 `deploy/`에 기록한다. ECR 저장소 URI는 클러스터를 구성할 때 환경별로 한 번 지정하고, 배포 시 URI와 Git의 digest를 합쳐 `<ECR 저장소 URI>@sha256:<digest>`를 만든다. 예를 들어 Helm을 쓰면 저장소 URI를 Argo CD Application의 파라미터로 전달할 수 있다. [Argo CD의 Helm 파라미터](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters)
+배포 실습에서는 이 저장소의 `deploy/`를 Argo CD의 소스로 사용할 예정이다. 현재 Jenkins는 소스 커밋 SHA를 태그로 붙여 테스트한 이미지를 ECR에 게시하고, ECR에서 조회한 digest를 빌드 로그에 출력한다. 첫 dev 배포에서는 이 값을 `deploy/environments/dev.yaml`에 수동으로 반영해 `f63244e`로 커밋했다. ECR 저장소 URI는 클러스터를 구성할 때 환경별로 한 번 지정하고, 배포 시 URI와 Git의 digest를 합쳐 `<ECR 저장소 URI>@sha256:<digest>`를 만든다. 예를 들어 Helm을 쓰면 저장소 URI를 Argo CD Application의 파라미터로 전달할 수 있다. [Argo CD의 Helm 파라미터](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-parameters)
 
 수동 변경으로 배포를 확인한 뒤에는 Jenkins가 그 한 줄을 갱신하도록 자동화할 계획이다. `deploy/`만 바뀐 커밋에서는 Jenkins의 앱 빌드 단계를 건너뛰고, Argo CD가 변경된 배포 설정을 EKS에 동기화한다.
-
-| 경로 | 용도 |
-| --- | --- |
-| [app/](app/) | Spring 댓글 API, DynamoDB 통합 테스트, Dockerfile과 로컬 Compose 구성 |
-| [infra/cluster/](infra/cluster/) | EKS, 관리형 노드 그룹, 네트워크, IAM을 관리하는 Terraform 루트 |
-| [infra/data/](infra/data/) | 댓글용 DynamoDB 테이블을 별도 state로 관리하는 Terraform 루트 |
-| [infra/registry/](infra/registry/) | 댓글 이미지를 게시할 프라이빗 ECR 저장소를 관리하는 Terraform 루트 |
-| [deploy/](deploy/) | 댓글 앱의 Helm 차트와 환경별 이미지 digest. 이후 Argo CD가 이 경로를 추적한다. |
-| [histories/](histories/) | 학습자가 입력한 프롬프트, 설계 이유, 작업 과정과 확인 결과를 날짜순으로 기록 |
 
 ## 내 AWS 환경에서 재사용하기
 
@@ -107,6 +122,8 @@ flowchart LR
 현재 EKS 실습은 서울 리전(`ap-northeast-2`)의 기본 VPC와 연결된 인터넷 게이트웨이를 사용한다. 처음 구성할 때는 `subnets`에 지정한 네 개의 CIDR이 기본 VPC 범위 안에 있고 기존 서브넷과 겹치지 않는지 확인한다. 환경에 맞게 조정할 입력은 클러스터의 변수 파일에서 확인할 수 있다. [변수 정의](infra/cluster/variable.tf)
 
 로컬 설정은 `.env`, Terraform의 개인 입력은 `*.tfvars`, 임의 이름의 비공개 파일은 `.local/` 아래에 둔다. 공유용 설정 예시는 `.env.example`, `local.auto.tfvars.example`처럼 구분하고 가상 값으로 작성한다. Terraform 상태·저장한 plan과 DynamoDB Local의 댓글 데이터도 Git 제외 대상이다. 공개할 문서·로그 발췌·스크린샷에는 테스트 데이터를 사용하고, 커밋 전에는 `git diff --cached`로 실제 공개될 변경을 확인한다. Git 제외 규칙은 이미 추적 중인 파일에도 들어갈 수 있는 민감한 값까지 검사해 주지는 않는다. [저장소 제외 규칙](.gitignore) · [Git 공식 문서](https://git-scm.com/docs/gitignore)
+
+EKS에 접속한 뒤 Envoy Gateway는 `bash deploy/gateway/install.sh <kube-context>`로 설치한다. Jenkins는 EBS CSI 드라이버를 준비한 뒤 `bash deploy/jenkins/install.sh <kube-context>`로 설치한다. 두 명령 모두 저장소 루트에서 실행한다. [Envoy Gateway 설치 스크립트](deploy/gateway/install.sh) · [Jenkins 설치 스크립트](deploy/jenkins/install.sh)
 
 ### 내 PC에서 EKS 관리 API에 접속하기
 
