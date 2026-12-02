@@ -51,6 +51,17 @@ spec:
             env.IMAGE_TAG = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
             sh 'test -f app/pom.xml'
         }
+        if (env.LAST_SUCCESSFUL_COMMIT) {
+            def changedPaths = sh(
+                script: 'git diff --name-only "$LAST_SUCCESSFUL_COMMIT" HEAD -- app/ Jenkinsfile',
+                returnStdout: true
+            ).trim()
+
+            if (!changedPaths) {
+                echo 'app/과 Jenkinsfile에 변경이 없어 테스트와 이미지 게시를 건너뜁니다.'
+                return
+            }
+        }
         stage('Test and package') {
             container('maven') {
                 sh 'curl -sS -o /dev/null --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:8000/'
