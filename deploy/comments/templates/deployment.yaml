@@ -24,6 +24,13 @@ spec:
           env:
             - name: AWS_REGION
               value: "ap-northeast-2"
+            {{- if .Values.externalSecret.enabled }}
+            - name: COMMENTS_DEMO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: comments-runtime
+                  key: token
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: 8080
