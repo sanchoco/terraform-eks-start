@@ -14,6 +14,8 @@ spec:
     metadata:
       labels:
         app: comments-api
+      annotations:
+        comments-api/secret-revision: "2"
     spec:
       serviceAccountName: comments-api
       containers:
