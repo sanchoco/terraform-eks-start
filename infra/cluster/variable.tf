@@ -43,3 +43,8 @@ variable "comments_ecr_repository_name" {
   type    = string
   default = "comments-api"
 }
+
+variable "comments_secret_name" {
+  type    = string
+  default = "dev/comments/runtime"
+}

@@ -10,3 +10,6 @@ httpRoute:
 serviceMonitor:
   enabled: true
   releaseLabel: monitoring
+externalSecret:
+  enabled: true
+  remoteKey: dev/comments/runtime

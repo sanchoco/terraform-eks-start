@@ -10,3 +10,7 @@ variable "aws_region" {
   default     = "ap-northeast-2"
 
 }
+variable "comments_secret_name" {
+  type    = string
+  default = "dev/comments/runtime"
+}

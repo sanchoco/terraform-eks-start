@@ -180,3 +180,45 @@ resource "aws_eks_pod_identity_association" "comments_ci" {
   service_account = "comments-ci"
   role_arn        = aws_iam_role.comments_ci.arn
 }
+
+data "aws_secretsmanager_secret" "comments_runtime" {
+  name = var.comments_secret_name
+}
+
+resource "aws_iam_role" "external_secrets" {
+  name = "${aws_eks_cluster.eks.name}-external-secrets"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action = ["sts:AssumeRole", "sts:TagSession"]
+        Effect = "Allow"
+        Sid    = ""
+        Principal = {
+          Service = "pods.eks.amazonaws.com"
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "external_secrets_read" {
+  role = aws_iam_role.external_secrets.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = data.aws_secretsmanager_secret.comments_runtime.arn
+      }
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "external_secrets" {
+  cluster_name    = aws_eks_cluster.eks.name
+  namespace       = "external-secrets"
+  service_account = "external-secrets"
+  role_arn        = aws_iam_role.external_secrets.arn
+}
