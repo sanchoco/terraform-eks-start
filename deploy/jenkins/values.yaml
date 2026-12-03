@@ -2,5 +2,8 @@ persistence:
   storageClass: jenkins-gp3
 
 controller:
+  admin:
+    createSecret: false
+    existingSecret: jenkins-admin-login
   additionalPlugins:
     - "github-branch-source:1988.v87ea_66346560"

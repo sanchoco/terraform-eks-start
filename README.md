@@ -30,7 +30,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 구현 단계
 
-**5단계 중 4단계 완료.** Jenkins에서 테스트를 통과한 이미지를 Argo CD로 배포하고, 테스트가 실패하면 게시 전에 멈추는 것까지 확인했다. 다음 단계는 Prometheus와 Grafana를 이용한 모니터링이다.
+**5단계 중 4단계 완료, 5단계 진행 중.** Jenkins에서 테스트를 통과한 이미지를 Argo CD로 배포하고, 테스트가 실패하면 게시 전에 멈추는 것까지 확인했다. 현재 로컬에서 댓글 요청 횟수와 응답 시간을 Prometheus 형식으로 조회할 수 있다.
 
 | 단계 | 구현자 | 상태 | 작업 내용 | 완료 기준 |
 | --- | --- | --- | --- | --- |
@@ -38,13 +38,15 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 | 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
 | 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
 | 4. Jenkins와 Argo CD | 본인 | **완료** | Jenkins에 8Gi PVC를 연결하고, 전용 ServiceAccount로 테스트·JAR 빌드·ECR 게시를 수행했다. Jenkins가 dev 이미지 digest를 Git에 기록하면 Argo CD가 댓글 앱을 자동 배포한다. 실습 브랜치에서 테스트 1개를 실패시키자 이미지 게시 전에 빌드가 끝났고 기존 dev 배포가 유지됐다. [빌드와 실패 검증](histories/2026-12-02-jenkins.md#테스트-실패-시-이미지-게시와-배포-중단-확인) · [Argo CD 동기화](histories/2026-12-02-argocd.md#자동-동기화-이후-남은-replicaset) | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
-| 5. Prometheus와 Grafana | 본인 | 예정 | — | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
+| 5. Prometheus와 Grafana | 본인 | **진행 중** | 로컬에서 `GET /comments` 호출 후 `/actuator/prometheus`에 요청 횟수와 누적 응답 시간이 기록된 것을 확인했다. [로컬 검증](histories/2026-12-03-monitoring.md) | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
 
 구축 후에는 “워커가 0대여도 왜 `kubectl`은 응답할까?”부터 복습한다. 리소스 의존성, 요청 경로, IAM 역할을 그림으로 따라가고 운영 명령과 장애 사례로 확인할 수 있다. [EKS 복습 가이드북](docs/eks-guidebook.md)
 
 ## 타임라인
+
+- **2026-12-03** — 댓글 API에 Actuator와 Micrometer를 추가했다. 로컬에서 통합 테스트 2개가 통과했고, 댓글 조회 횟수와 누적 응답 시간을 Prometheus 형식으로 확인했다. [검증 기록](histories/2026-12-03-monitoring.md)
 
 - **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 공개 댓글 조회를 검증했고, Argo CD가 Jenkins의 dev digest 갱신 커밋 `5b5204e`를 자동 배포해 `Synced / Healthy`가 됐다. 실습 브랜치의 테스트를 실패시키자 ECR 게시 전에 빌드가 끝났고 Git과 EKS의 배포 digest가 그대로여서 4단계를 완료했다. [설치 스크립트](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트) · [빌드 생략](histories/2026-12-02-jenkins.md#앱-변경이-없을-때-jenkins-빌드-생략-확인) · [자동 배포](histories/2026-12-02-argocd.md#자동-동기화-이후-남은-replicaset) · [실패 검증](histories/2026-12-02-jenkins.md#테스트-실패-시-이미지-게시와-배포-중단-확인)
 
@@ -123,7 +125,7 @@ Argo CD의 `comments-api` Application은 `main` 브랜치의 `deploy/comments` �
 
 로컬 설정은 `.env`, Terraform의 개인 입력은 `*.tfvars`, 임의 이름의 비공개 파일은 `.local/` 아래에 둔다. 공유용 설정 예시는 `.env.example`, `local.auto.tfvars.example`처럼 구분하고 가상 값으로 작성한다. Terraform 상태·저장한 plan과 DynamoDB Local의 댓글 데이터도 Git 제외 대상이다. 공개할 문서·로그 발췌·스크린샷에는 테스트 데이터를 사용하고, 커밋 전에는 `git diff --cached`로 실제 공개될 변경을 확인한다. Git 제외 규칙은 이미 추적 중인 파일에도 들어갈 수 있는 민감한 값까지 검사해 주지는 않는다. [저장소 제외 규칙](.gitignore) · [Git 공식 문서](https://git-scm.com/docs/gitignore)
 
-EKS에 접속한 뒤 Envoy Gateway는 `bash deploy/gateway/install.sh <kube-context>`로 설치한다. Jenkins는 EBS CSI 드라이버를 준비한 뒤 `bash deploy/jenkins/install.sh <kube-context>`로 설치한다. 두 명령 모두 저장소 루트에서 실행한다. [Envoy Gateway 설치 스크립트](deploy/gateway/install.sh) · [Jenkins 설치 스크립트](deploy/jenkins/install.sh)
+EKS에 접속한 뒤 Envoy Gateway는 `bash deploy/gateway/install.sh <kube-context>`로 설치한다. Jenkins를 처음 설치할 때는 EBS CSI 드라이버와 `jenkins` 네임스페이스를 준비하고, 그 네임스페이스에 관리자 로그인 정보가 담긴 `jenkins-admin-login` Secret을 먼저 만든다. 그런 다음 `bash deploy/jenkins/install.sh <kube-context>`를 실행한다. 두 설치 스크립트는 저장소 루트에서 실행한다. [Envoy Gateway 설치 스크립트](deploy/gateway/install.sh) · [Jenkins 설치 설정](deploy/jenkins/values.yaml) · [Jenkins 설치 스크립트](deploy/jenkins/install.sh)
 
 ### 내 PC에서 EKS 관리 API에 접속하기
 
