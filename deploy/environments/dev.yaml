@@ -1,5 +1,5 @@
 image:
-  digest: "sha256:07d15b6f81652203d7884f92d86d7bcea9c105d6ac063aedd72830d528a941f1"
+  digest: "sha256:0f7e914c83e06049c27e7a0dd7b4a60313274eab86bbfaaf015e5628612f1969"
 httpRoute:
   enabled: true
   hostname: api.example.test
