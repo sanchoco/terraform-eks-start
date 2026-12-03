@@ -3,7 +3,7 @@ prometheus:
     retention: 24h
 
 grafana:
-  enabled: false
+  enabled: true
 
 alertmanager:
   enabled: false

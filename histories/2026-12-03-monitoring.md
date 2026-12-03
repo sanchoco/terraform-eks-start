@@ -59,3 +59,55 @@ Helm은 차트 기본값, 사용자가 `-f`로 지정한 파일, `--set`으로 �
 ## 댓글 ServiceMonitor도 Git으로 배포되는 이유
 
 댓글용 ServiceMonitor는 Argo CD의 `comments-api` Application이 추적하는 차트의 템플릿이다. 에이전트가 dev 값으로 로컬 렌더링해 네임스페이스 `comments`, 라벨 `release: monitoring`, 포트 `http`, 경로 `/actuator/prometheus`를 확인했다. EKS의 Application에는 자동 동기화가 켜져 있어 이 변경이 `main`에 올라가면 Argo CD가 적용한다. 실제 댓글 지표 수집 성공 여부는 동기화 이후 Prometheus에서 확인한다.
+
+## Prometheus에서 댓글 수집 대상과 조회 횟수 검증
+
+에이전트가 EKS에서 Argo CD의 `comments-api` Application이 커밋 `05960da`에 `Synced / Healthy`이고, `comments` 네임스페이스에 댓글 ServiceMonitor가 생긴 것을 확인했다. Prometheus의 쿼리 API에서 `up{namespace="comments",service="comments-api",endpoint="http"}`는 1이었다. 같은 API에서 `uri="/comments"`인 HTTP 요청 카운터를 메서드와 상태 코드별로 합산하자 `GET`, `200` 조합의 누적 횟수는 확인 시점에 4였다. Grafana에서 이 지표를 조회하는 것이 다음 실습이다.
+
+## 댓글을 호출하고 Grafana에서 값이 바뀌기까지
+
+학습자가 Grafana에서 조회 수가 그대로 보인다고 알려 와서 에이전트가 앱, Prometheus, Grafana 순으로 값을 비교했다. EKS 앱과 Prometheus가 처음에는 모두 13을 반환했다. 댓글 조회 후 앱이 15를 반환한 시점에도 Prometheus의 마지막 수집값은 13이었고, 다음 수집에서 15가 됐다. 이때 확인한 수집 주기는 30초였다.
+
+Grafana Explore에서 원래 쿼리를 유지하고 시간 범위를 최근 15분, 자동 새로고침을 30초로 설정하자 화면의 현재 값도 15였다. EKS 댓글 API에 보낸 성공한 `GET /comments`가 카운터를 올리고, Grafana의 Run query는 Prometheus에 저장된 값을 다시 읽는다.
+
+## 댓글 응답을 누가 관찰할까?
+
+Spring MVC가 댓글 요청을 처리하면 앱 안의 Micrometer가 메서드, 경로, 응답 상태별로 요청 횟수와 처리 시간을 기록한다. 댓글 목록은 요청자에게 돌아간다. Prometheus가 보내는 요청은 별도의 `GET /actuator/prometheus`이며, 수집할 대상과 경로는 댓글 차트의 ServiceMonitor에 명시했다. 따라서 30초마다 수집이 일어나도 사용자나 테스트가 `GET /comments`를 호출해야 해당 조회 카운터가 오른다. [댓글 ServiceMonitor](../deploy/comments/templates/servicemonitor.yaml)
+
+## monitoring.coreos.com과 댓글 수집 대상은 어떻게 연결될까?
+
+`monitoring.coreos.com/v1`은 이 클러스터의 Kubernetes API 그룹과 버전이다. 모니터링 차트를 설치하면 `servicemonitors.monitoring.coreos.com` CRD가 `ServiceMonitor`라는 리소스 종류를 정의한다. 이후 Argo CD가 `comments` 네임스페이스에 만든 `comments-api`는 이 종류에 속하는 수집 규칙 한 개다.
+
+Operator는 Prometheus의 선택 조건인 `release: monitoring`에 맞는 규칙을 수집 설정에 반영한다. 댓글 규칙은 `app: comments-api` 라벨이 붙은 Service를 선택한다. Prometheus는 Kubernetes가 알려 주는 해당 Service의 엔드포인트를 발견해 각 댓글 Pod의 `/actuator/prometheus`를 읽는다. 따라서 Pod가 교체돼도 동일한 Service에 연결되면 새 IP를 수집 설정에 직접 적을 필요가 없다. [Kubernetes CRD](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/) · [ServiceMonitor 공식 예제](https://prometheus-operator.dev/docs/developer/getting-started/#using-servicemonitors)
+
+`releaseLabel`은 댓글 Helm 차트에서 정한 입력 이름이다. dev에서 이 값을 `monitoring`으로 주면 템플릿이 ServiceMonitor의 `metadata.labels.release`에 그 값을 넣는다. `monitoring`을 고른 이유는 모니터링 스택을 그 이름의 Helm 릴리스로 설치했고, 이 릴리스의 Prometheus가 같은 라벨값을 선택하도록 설정됐기 때문이다. ServiceMonitor가 생성되는 네임스페이스는 `comments`다. [모니터링 릴리스 이름](../deploy/monitoring/install.sh) · [댓글 차트의 dev 입력](../deploy/environments/dev.yaml)
+
+## Docker Compose에서는 누가 댓글 서버를 수집 대상으로 등록할까?
+
+독립 실행형 Prometheus는 `prometheus.yml`의 `scrape_configs`를 읽는다. 예를 들어 현재 Compose의 댓글 서비스와 같은 네트워크에서 Prometheus를 실행한다면, 수집 대상을 `api:8080`, 경로를 `/actuator/prometheus`로 지정할 수 있다. Compose의 내부 DNS가 서비스 이름을 현재 컨테이너 IP로 연결하므로 같은 서비스를 재생성해도 주소를 다시 적을 필요가 없다. Grafana에는 Prometheus를 데이터 소스로 연결한다. 같은 Prometheus가 새 앱을 수집하면 Grafana에서도 그 앱의 지표를 조회할 수 있다. [프로젝트 Compose 설정](../app/compose.yaml) · [Docker Compose 네트워크](https://docs.docker.com/compose/how-tos/networking/)
+
+수집할 앱이 고정되어 있으면 설정 파일에 대상 주소를 명시하는 것으로 충분하다. 각 복제본을 개별 대상으로 추적하려면 Docker 서비스 디스커버리(`docker_sd_configs`)로 Docker Engine에서 컨테이너 목록을 가져오고 대상 라벨을 기준으로 걸러낼 수 있다. EKS 실습에서 쓴 ServiceMonitor는 Kubernetes와 Prometheus Operator가 제공하는 선언 방식이다. [Prometheus 수집 및 디스커버리 설정](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#docker_sd_config)
+
+## 댓글 대시보드 두 패널 검증
+
+학습자가 구성한 Grafana 대시보드에서 에이전트가 성공한 댓글 조회 수와 최근 5분 평균 응답 시간 패널을 확인했다. EKS Prometheus에서 두 패널과 같은 조건(`GET /comments`, HTTP 200)으로 조회한 결과, 확인 시점의 누적 조회는 28건이고 최근 5분 평균 응답 시간은 약 20.25ms였다. 이로써 댓글 테스트 호출의 횟수와 응답 시간을 Grafana에서 확인하는 5단계 완료 기준을 충족했다.
+
+Grafana Deployment의 데이터 디렉터리는 `emptyDir`를 사용한다. 현재 대시보드를 Pod 교체 후에도 복원할 수 있도록 JSON으로 내보내 Git에 보관하는 것이 후속 작업이다. 클러스터에는 `grafana_dashboard: "1"` 라벨을 감시하는 대시보드 사이드카가 실행 중이다.
+
+## 성공한 댓글 조회 수가 그래프 맨 오른쪽에만 보인 이유는?
+
+에이전트가 Grafana에서 조회 수 패널의 쿼리 유형이 `Instant`임을 확인했다. 이 유형은 선택한 구간의 끝에서 식을 한 번 평가한다. 같은 `GET /comments` HTTP 200 누적 횟수를 Prometheus에서 14시 42분부터 15시 12분까지 1분 간격으로 조회하자 31개 값이 나왔고, 첫 값은 33건, 마지막 값은 57건이었다. 누적 횟수 하나를 크게 볼 때는 `Stat`과 `Instant`를, 시간에 따른 변화를 선으로 볼 때는 `Time series`와 `Range`를 조합한다. [Grafana의 Prometheus 쿼리 유형](https://grafana.com/docs/grafana/latest/datasources/prometheus/query-editor/#type)
+
+## 요청이 없는 구간의 평균 응답 시간을 0으로 그릴 수 있을까?
+
+최근 5분 동안 성공한 조회가 한 건도 없으면 누적 처리 시간과 횟수의 증가율이 모두 0이므로 평균식은 `0 / 0`, 즉 `NaN`을 반환한다. 그래프에서 이 구간을 0선으로 표시하려면 평균식에 `>= 0` 필터를 적용하고, `or`로 성공 요청 증가율이 0인 시점의 값을 합칠 수 있다. 요청 횟수 지표 자체가 빠져 증가율을 계산할 수 없는 시점은 빈 값으로 남는다. Grafana의 `Connect null values`는 빈 구간 양옆의 점을 잇는 표시 옵션이다. [PromQL 비교 연산자](https://prometheus.io/docs/prometheus/latest/querying/operators/#comparison-binary-operators) · [Grafana의 빈 값 연결](https://grafana.com/docs/grafana/latest/visualizations/panels-visualizations/visualizations/time-series/#connect-null-values)
+
+에이전트가 같은 30분 구간을 1분 간격으로 조회해 두 식을 비교했다. 기존 평균식에서 `NaN`이던 23개 시점이 변경식에서 0으로 표시됐다. 이 0은 해당 구간에 평균을 낼 성공 요청이 없었다는 표시다.
+
+## 대시보드를 로컬에서 렌더링하면 무엇이 만들어질까?
+
+`kubectl kustomize deploy/monitoring/dashboards`는 로컬의 `kustomization.yaml`을 읽고 댓글 대시보드 JSON을 담은 ConfigMap YAML을 터미널에 출력한다. 에이전트가 렌더링 결과에서 ConfigMap 한 개와 원본과 동일한 대시보드 데이터를 확인했다. 같은 디렉터리에 `kubectl apply -k`를 실행하면 렌더링한 내용을 선택한 클러스터의 API 서버에 보내 ConfigMap을 생성하거나 갱신한다.
+
+## 같은 Pod에서 어느 컨테이너를 골라 파일을 확인할까?
+
+학습자가 `kubectl exec -c grafana`로 파일을 확인했을 때 컨테이너가 `ls` 실행 파일을 찾지 못했다. 컨테이너마다 사용할 수 있는 명령은 다르지만, Grafana와 대시보드 사이드카는 같은 볼륨을 `/tmp/dashboards`에 마운트한다. 에이전트가 `-c grafana-sc-dashboard`에서 같은 경로를 조회해 `comments-api.json`이 ConfigMap 데이터와 같은 19,021바이트인 것을 확인했다. 같은 시각의 로그에는 사이드카의 파일 쓰기와 Grafana의 대시보드 프로비저닝 완료가 차례로 기록됐다.
