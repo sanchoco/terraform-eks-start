@@ -53,3 +53,7 @@ Helm은 설치할 때 차트 기본값에 `-f`로 전달한 설정을 덧씌운�
 ## 댓글 차트를 푸시하면 누가 Secret을 만들까?
 
 에이전트가 EKS의 `comments-api` Application에서 `main`의 `deploy/comments` 차트, dev values 및 자동 동기화 활성화를 확인했다. 로컬 dev 렌더링 결과에는 `comments-runtime` ExternalSecret이 포함됐다. 커밋이 `main`에 반영되면 Argo CD가 이 규칙을 적용하고, ESO가 규칙에 따라 AWS에서 값을 읽어 같은 이름의 Kubernetes Secret을 만든다. [댓글 차트 템플릿](../deploy/comments/templates/externalsecret.yaml) · [Argo CD 자동 동기화](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+
+## 6-4 완료 · Git 푸시 후 시크릿 동기화
+
+커밋 `129b5e1` 푸시 후 에이전트가 EKS에서 같은 커밋의 Argo CD 상태 `Synced / Healthy`와 ExternalSecret의 `Ready=True`, `SecretSynced`를 확인했다. 생성된 Kubernetes Secret의 소유자는 `ExternalSecret/comments-runtime`이었고 데이터 키는 `token`이었다. 다음 단계에서는 Deployment의 `secretKeyRef`로 이 키를 댓글 컨테이너에 전달한다.
