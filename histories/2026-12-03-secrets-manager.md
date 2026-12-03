@@ -57,3 +57,7 @@ Helm은 설치할 때 차트 기본값에 `-f`로 전달한 설정을 덧씌운�
 ## 6-4 완료 · Git 푸시 후 시크릿 동기화
 
 커밋 `129b5e1` 푸시 후 에이전트가 EKS에서 같은 커밋의 Argo CD 상태 `Synced / Healthy`와 ExternalSecret의 `Ready=True`, `SecretSynced`를 확인했다. 생성된 Kubernetes Secret의 소유자는 `ExternalSecret/comments-runtime`이었고 데이터 키는 `token`이었다. 다음 단계에서는 Deployment의 `secretKeyRef`로 이 키를 댓글 컨테이너에 전달한다.
+
+## 6-5 · 댓글 컨테이너에 첫 환경 변수 주입
+
+Argo CD가 커밋 `6b27c1f`를 동기화하고 댓글 Deployment의 롤아웃이 완료됐다. 에이전트는 변경 전 컨테이너에서 `env missing`을, 새 컨테이너에서 `test -n "$COMMENTS_DEMO_TOKEN"`의 성공과 `env present`를 확인했다. 실제 값은 출력하지 않았다. 다음 실습은 AWS의 값을 교체하고 기존 Pod와 교체 후 Pod가 각각 어느 값을 사용하는지 확인하는 것이다. [댓글 Deployment](../deploy/comments/templates/deployment.yaml)
