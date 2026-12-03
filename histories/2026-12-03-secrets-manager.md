@@ -63,3 +63,7 @@ Helm은 설치할 때 차트 기본값에 `-f`로 전달한 설정을 덧씌운�
 Argo CD가 커밋 `6b27c1f`를 동기화하고 댓글 Deployment의 롤아웃이 완료됐다. 에이전트는 변경 전 컨테이너에서 `env missing`을, 새 컨테이너에서 `test -n "$COMMENTS_DEMO_TOKEN"`의 성공과 `env present`를 확인했다. 실제 값은 출력하지 않았다. 다음 실습은 AWS의 값을 교체하고 기존 Pod와 교체 후 Pod가 각각 어느 값을 사용하는지 확인하는 것이다. [댓글 Deployment](../deploy/comments/templates/deployment.yaml)
 
 값 교체 후 에이전트가 같은 시점에 두 곳의 버전 표시를 비교했다. ESO는 `SecretSynced`였고 Kubernetes Secret은 `v2`였지만, 이미 실행 중인 댓글 컨테이너의 환경 변수는 `previous`였다. 로컬 dev 차트에서는 Pod 템플릿의 `comments-api/secret-revision`이 문자열 `"2"`로 렌더링됐다. 이 변경을 배포한 뒤 새 Pod가 `v2`를 받는지가 마지막 확인 지점이다.
+
+## 6-5 완료 · 새 Pod에서 교체된 값 확인
+
+Argo CD가 커밋 `ded1e04`를 동기화한 뒤 댓글 Deployment의 롤아웃이 완료됐다. 에이전트가 배포 표시 `2`인 새 Pod의 준비 상태와 `COMMENTS_DEMO_TOKEN`의 버전 표시 `v2`를 확인했다. 이로써 ESO 동기화 후에도 기존 컨테이너는 시작 시 받은 환경 변수를 유지하고, 새 컨테이너는 갱신된 Secret에서 값을 받는 동작을 검증했다. 확인 명령은 토큰 원문을 출력하지 않았다.
