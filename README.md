@@ -44,7 +44,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 타임라인
 
-- **2026-12-03** — 로컬 통합 테스트와 EKS의 댓글 요청 지표 수집을 확인하고 Grafana 대시보드를 구성해 5단계를 완료했다. AWS 시크릿 교체 후 기존 댓글 Pod가 이전 값을 유지하고 Argo CD로 배포한 새 Pod가 새 값을 받는 것을 확인해 6단계도 완료했다. [모니터링 검증](histories/2026-12-03-monitoring.md) · [시크릿 주입 실습](histories/2026-12-03-secrets-manager.md)
+- **2026-12-03** — 댓글 지표를 Grafana로 확인하고 시크릿 교체 후 새 Pod가 새 값을 받는 동작을 검증해 5·6단계를 완료했다. EKS·ECR·DynamoDB를 정리한 뒤 마지막으로 남은 Jenkins EBS 볼륨을 삭제하고 AWS CLI로 확인해 실습을 종료했다. [모니터링 검증](histories/2026-12-03-monitoring.md) · [시크릿 주입 실습](histories/2026-12-03-secrets-manager.md) · [종료 검증](histories/2026-12-03-teardown.md)
 
 - **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 공개 댓글 조회를 검증했고, Argo CD가 Jenkins의 dev digest 갱신 커밋 `5b5204e`를 자동 배포해 `Synced / Healthy`가 됐다. 실습 브랜치의 테스트를 실패시키자 ECR 게시 전에 빌드가 끝났고 Git과 EKS의 배포 digest가 그대로여서 4단계를 완료했다. [설치 스크립트](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트) · [빌드 생략](histories/2026-12-02-jenkins.md#앱-변경이-없을-때-jenkins-빌드-생략-확인) · [자동 배포](histories/2026-12-02-argocd.md#자동-동기화-이후-남은-replicaset) · [실패 검증](histories/2026-12-02-jenkins.md#테스트-실패-시-이미지-게시와-배포-중단-확인)
 
@@ -172,6 +172,8 @@ terraform -chdir=infra/cluster plan -out=cluster.tfplan
 ```
 
 예상한 변경을 확인한 뒤 `terraform -chdir=infra/cluster apply cluster.tfplan`으로 적용한다. 첫 생성 시 EKS, NAT 게이트웨이, 워커 EC2 등의 요금이 발생한다. [실습 비용과 중단 방법](histories/2026-11-30-eks.md)
+
+6단계 학습과 EKS 클러스터 운영을 종료했다. 세 Terraform state는 비어 있고, Jenkins가 쓰던 8 GiB EBS 볼륨도 삭제를 확인했다. 실습 시크릿은 30일 복구 기간으로 삭제 예약 상태다. [종료 검증 기록](histories/2026-12-03-teardown.md) · [볼륨 삭제 절차](docs/teardown-plan.md#남은-jenkins-ebs-볼륨-삭제)
 
 **4. kubeconfig 등록과 접속 확인.** `update-kubeconfig`는 로컬 kubeconfig에 API 주소와 인증 방법을 등록하고 현재 컨텍스트를 선택한다. 다음 두 조회는 `eks-lab-dev`를 명시해 실습 클러스터로 요청을 보낸다. [AWS의 kubectl 연결 안내](https://docs.aws.amazon.com/eks/latest/userguide/create-kubeconfig.html)
 
