@@ -20,6 +20,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 │   ├── environments/    # dev에 배포할 이미지 digest와 라우팅 설정
 │   ├── gateway/         # Envoy Gateway 설치와 공유 NodePort·상태 검사 경로 설정
 │   ├── jenkins/         # Jenkins 설치와 영구 볼륨·빌드용 ServiceAccount 설정
+│   ├── monitoring/      # EKS에 설치할 Prometheus 차트 버전과 실습용 수집·보관 설정
 │   └── argocd/          # Argo CD 설치 설정과 dev 댓글 Application 템플릿
 ├── Jenkinsfile          # 댓글 앱을 테스트하고 이미지를 빌드해 ECR에 게시하는 파이프라인
 ├── docs/                # EKS 운영 복습 가이드와 외부 요청 라우팅 실습 문서
@@ -30,7 +31,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 
 ## 구현 단계
 
-**5단계 중 4단계 완료, 5단계 진행 중.** Jenkins에서 테스트를 통과한 이미지를 Argo CD로 배포하고, 테스트가 실패하면 게시 전에 멈추는 것까지 확인했다. 현재 로컬에서 댓글 요청 횟수와 응답 시간을 Prometheus 형식으로 조회할 수 있다.
+**5단계 중 4단계 완료, 5단계 진행 중.** Jenkins에서 테스트를 통과한 이미지를 Argo CD로 배포하고, 테스트가 실패하면 게시 전에 멈추는 것까지 확인했다. EKS에 Prometheus를 설치해 자체 지표 수집을 확인했고, 다음 작업은 댓글 API를 수집 대상으로 연결하는 것이다.
 
 | 단계 | 구현자 | 상태 | 작업 내용 | 완료 기준 |
 | --- | --- | --- | --- | --- |
@@ -38,7 +39,7 @@ Docker에 익숙하고, 현업에서 Argo CD로 Kubernetes 환경에 애플리�
 | 2. Terraform과 EKS | 본인 | **완료** | Terraform으로 댓글 테이블, EKS 네트워크와 관리형 노드 그룹, 프라이빗 ECR을 구성하고 댓글 이미지를 EKS에 배포했다. | 워커가 `Ready`이고 CoreDNS가 `Running`이며, ECR 이미지로 실행한 댓글 Pod가 HTTP 요청에 응답한다. [워커·CoreDNS](histories/2026-11-30-eks.md#워커-노드-등록-후-coredns-상태) · [Pod 응답](histories/2026-11-30-eks.md#댓글-pod의-첫-http-응답) |
 | 3. DynamoDB와 외부 API | 본인 | **완료** | EKS Pod Identity로 댓글 앱에 DynamoDB 접근 권한을 부여하고, 공개 ALB(HTTP 80)에 WAF를 연결해 댓글 요청을 Envoy Gateway로 전달했다. | 공개 주소로 작성한 댓글이 Pod 교체 후에도 조회된다. 일반 요청은 `200`, WAF 차단 헤더를 추가한 요청은 `403`을 반환한다. [Pod 교체](histories/2026-12-01-gateway-api.md#댓글-pod-교체-후-재조회) · [WAF 검증](histories/2026-12-01-gateway-api.md#공개-alb에서-waf-허용과-차단-확인) |
 | 4. Jenkins와 Argo CD | 본인 | **완료** | Jenkins에 8Gi PVC를 연결하고, 전용 ServiceAccount로 테스트·JAR 빌드·ECR 게시를 수행했다. Jenkins가 dev 이미지 digest를 Git에 기록하면 Argo CD가 댓글 앱을 자동 배포한다. 실습 브랜치에서 테스트 1개를 실패시키자 이미지 게시 전에 빌드가 끝났고 기존 dev 배포가 유지됐다. [빌드와 실패 검증](histories/2026-12-02-jenkins.md#테스트-실패-시-이미지-게시와-배포-중단-확인) · [Argo CD 동기화](histories/2026-12-02-argocd.md#자동-동기화-이후-남은-replicaset) | Jenkins가 테스트에 성공한 커밋의 이미지를 ECR에 게시하고, Argo CD가 Git에 기록된 digest의 이미지를 배포한다. 테스트가 실패하면 게시 전에 멈춘다. |
-| 5. Prometheus와 Grafana | 본인 | **진행 중** | 로컬에서 `GET /comments` 호출 후 `/actuator/prometheus`에 요청 횟수와 누적 응답 시간이 기록된 것을 확인했다. [로컬 검증](histories/2026-12-03-monitoring.md) | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
+| 5. Prometheus와 Grafana | 본인 | **진행 중** | 댓글 앱의 지표 노출, EKS의 Prometheus 설치와 자체 지표 수집을 **완료**했다. 댓글 ServiceMonitor 연결과 Grafana 대시보드는 **예정**이다. [검증 기록](histories/2026-12-03-monitoring.md) | Prometheus가 댓글 API 지표를 수집하고, Grafana에서 테스트 호출에 따른 요청 수와 응답 시간을 확인할 수 있다. |
 
 Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작한다. [Terraform 작성 순서와 EKS 단계별 확인 기준](histories/2026-11-29-terraform-guide.md)
 
@@ -46,7 +47,7 @@ Terraform 실습은 댓글 테이블의 변경 계획을 읽는 것부터 시작
 
 ## 타임라인
 
-- **2026-12-03** — 댓글 API에 Actuator와 Micrometer를 추가했다. 로컬에서 통합 테스트 2개가 통과했고, 댓글 조회 횟수와 누적 응답 시간을 Prometheus 형식으로 확인했다. [검증 기록](histories/2026-12-03-monitoring.md)
+- **2026-12-03** — 댓글 API에 Actuator와 Micrometer를 추가하고 로컬 통합 테스트 2개와 EKS에서의 요청 지표 노출을 확인했다. EKS에 Prometheus를 설치한 뒤 준비 상태와 자체 수집 대상의 `up = 1`을 확인했다. [검증 기록](histories/2026-12-03-monitoring.md)
 
 - **2026-12-02** — Jenkins 빌드 Pod의 전용 ServiceAccount와 공개 댓글 조회를 검증했고, Argo CD가 Jenkins의 dev digest 갱신 커밋 `5b5204e`를 자동 배포해 `Synced / Healthy`가 됐다. 실습 브랜치의 테스트를 실패시키자 ECR 게시 전에 빌드가 끝났고 Git과 EKS의 배포 digest가 그대로여서 4단계를 완료했다. [설치 스크립트](histories/2026-12-02-argocd.md#jenkins와-envoy-gateway-설치-스크립트) · [빌드 생략](histories/2026-12-02-jenkins.md#앱-변경이-없을-때-jenkins-빌드-생략-확인) · [자동 배포](histories/2026-12-02-argocd.md#자동-동기화-이후-남은-replicaset) · [실패 검증](histories/2026-12-02-jenkins.md#테스트-실패-시-이미지-게시와-배포-중단-확인)
 

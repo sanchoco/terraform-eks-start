@@ -7,3 +7,6 @@ httpRoute:
     name: edge
     namespace: envoy-gateway-system
     sectionName: http
+serviceMonitor:
+  enabled: true
+  releaseLabel: monitoring

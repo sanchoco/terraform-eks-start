@@ -8,3 +8,5 @@ httpRoute:
     name: edge
     namespace: envoy-gateway-system
     sectionName: http
+serviceMonitor:
+  enabled: false

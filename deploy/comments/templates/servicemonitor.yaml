@@ -1,0 +1,16 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: comments-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    release: {{ required "serviceMonitor.releaseLabel is required" .Values.serviceMonitor.releaseLabel | quote }}
+spec:
+  selector:
+    matchLabels:
+      app: comments-api
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+{{- end }}
